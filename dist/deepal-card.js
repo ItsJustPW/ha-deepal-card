@@ -500,7 +500,7 @@ class DeepalMapCard extends HTMLElement {
     this._L = L;
     this._gate = new Gate();
     let pos = this._pos(); if (pos && !this._gate.push(pos).length) pos = null;
-    if (pos) this._lastGt = pos.gt;
+    if (pos) this._lastKey = `${pos.gt}|${pos.p[0]}|${pos.p[1]}`;
     const map = this._map = L.map(this._$("map"), { zoomControl: false, attributionControl: true, zoomSnap: 0.25 })
       .setView(pos ? pos.p : [54, -2], pos ? 16 : 6);
     this._setLayer(this._layer);
@@ -549,7 +549,8 @@ class DeepalMapCard extends HTMLElement {
   _onState() {
     if (!this._ready) return;
     const pos = this._pos(); if (!pos) { if (!this._cur) this._$("status").textContent = "No location yet"; return; }
-    if (pos.t !== this._lastT && (pos.gt !== this._lastGt || !this._cur)) { this._lastGt = pos.gt; this._trusted = this._gate.push(pos).length > 0; }
+    const key = `${pos.gt}|${pos.p[0]}|${pos.p[1]}`; // judge each distinct fix once
+    if (key !== this._lastKey) { this._lastKey = key; this._trusted = this._gate.push(pos).length > 0; }
     if (this._trusted === false) { this._lastT = pos.t; return; } // not a believable position: keep the last good one and wait for the next
     const st = this._$("status"); const zone = pos.state === "not_home" ? "Away" : pos.state.replace(/_/g, " ");
     const html = `${zone.charAt(0).toUpperCase() + zone.slice(1)}<small>Updated ${fmtTime(pos.t)}</small>`;
