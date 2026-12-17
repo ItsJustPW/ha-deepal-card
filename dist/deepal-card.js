@@ -1,5 +1,5 @@
 /* Deepal S07 hero card for Home Assistant. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const DEFAULTS = {
   image_path: "/hacsfiles/ha-deepal-card/",
@@ -48,8 +48,6 @@ svg .fx.on{opacity:1}
 @keyframes wave{0%{transform:translateY(14px);opacity:0}40%{opacity:.85}100%{transform:translateY(-26px);opacity:0}}
 .warm{animation:warm 3s ease-in-out infinite}
 @keyframes warm{0%,100%{opacity:.2}50%{opacity:.5}}
-.handle{transform-box:fill-box;transform-origin:center;animation:hp 1.6s ease-out infinite}
-@keyframes hp{0%{transform:scale(.5);opacity:.9}100%{transform:scale(1.8);opacity:0}}
 .t{position:absolute;transform:translate(-50%,-50%);color:#fff;white-space:nowrap;font-weight:700;
   font-size:clamp(10px,2.9cqw,15px);text-shadow:0 1px 6px rgba(0,0,0,.95);cursor:pointer}
 .t.dim{color:rgba(255,255,255,.8);font-weight:600}
@@ -91,10 +89,6 @@ const SVG = `
 <path class="wave" d="M840 318 c-14 -18 14 -30 0 -48 c-14 -18 14 -30 0 -48"/><path class="wave" d="M940 318 c-14 -18 14 -30 0 -48 c-14 -18 14 -30 0 -48"/>
 <path class="wave" d="M1040 318 c-14 -18 14 -30 0 -48 c-14 -18 14 -30 0 -48"/><path class="wave" d="M1140 318 c-14 -18 14 -30 0 -48 c-14 -18 14 -30 0 -48"/>
 </g></g>
-<g class="fx" data-fx="handles">
-<circle class="handle" cx="810" cy="468" r="26" fill="none" stroke="#FFB37A" stroke-width="5"/><circle cx="810" cy="468" r="9" fill="#FFB37A"/>
-<circle class="handle" cx="1060" cy="462" r="26" fill="none" stroke="#FFB37A" stroke-width="5"/><circle cx="1060" cy="462" r="9" fill="#FFB37A"/>
-</g>
 <g class="fx" data-fx="charge">
 <path class="pulse" d="${CABLE}" fill="none" stroke="#F4601E" stroke-width="22" stroke-linecap="round"/>
 <path class="flow" d="${CABLE}" fill="none" stroke="#FFB37A" stroke-width="5" stroke-linecap="round" stroke-dasharray="22 50"/>
@@ -187,7 +181,7 @@ class DeepalHeroCard extends HTMLElement {
     else img = unlocked ? p + "_unlocked" : p;
     root.querySelectorAll("img").forEach((el) => el.classList.toggle("on", el.dataset.img === img));
 
-    const fx = { lights, heat: climateOn, handles: unlocked && this._bootStage === 0, charge: charging };
+    const fx = { lights, heat: climateOn, charge: charging };
     root.querySelectorAll(".fx").forEach((el) => el.classList.toggle("on", !!fx[el.dataset.fx]));
 
     const set = (key, text, hide) => {
