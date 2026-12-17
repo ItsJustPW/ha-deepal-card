@@ -26,6 +26,7 @@ const c=document.getElementById("c");c.setConfig({mode:q.get("mode")||"trips",im
 const push=()=>{c.hass={states:{"device_tracker.outside_deepal_location":{state:"not_home",last_updated:new Date().toISOString(),attributes:{latitude:cur[0],longitude:cur[1],gps_time:iso(Date.now())}},"zone.home":{state:"0",attributes:{latitude:route[0][0],longitude:route[0][1],radius:120,friendly_name:"Home"}}},callWS:async()=>({"device_tracker.outside_deepal_location":hist})}};
 push();
 if(q.get("move"))setInterval(()=>{step=Math.min(step+1,40);cur=route[step];push()},4000);
+if(q.get("move")==="bad")setInterval(()=>{const keep=cur;cur=[cur[0],cur[1]+0.6667];push();cur=keep},4000); // a wrong fix after every good one
 window.bad=()=>{const keep=cur;cur=[cur[0],cur[1]+0.6667];push();cur=keep};window.where=()=>{const m=c._marker.getLatLng();return [m.lat,m.lng]};
 window.pick=(i)=>c.shadowRoot.querySelectorAll(".trip")[i].click();
 window.scrub=(v)=>{const s=c.shadowRoot.getElementById("slider");s.value=v;s.dispatchEvent(new Event("input"))};
