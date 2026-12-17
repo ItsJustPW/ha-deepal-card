@@ -1,7 +1,13 @@
-/* Deepal S07 hero card for Home Assistant. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.2.0";
+/* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). MIT licence. No personal data lives in this file: entities are set in the dashboard config. */
+const VERSION = "0.3.0";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
+const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
+const INTERIORS = { orange: "Orange", black: "Black", white: "White" };
+const colourOptions = (o) => Object.entries(o).map(([value, label]) => ({ value, label }));
+window.DeepalCardColours = { EXTERIORS, INTERIORS, colourOptions };
 const DEFAULTS = {
+  exterior_color: "sunset_orange",
+  interior_color: "orange",
   image_path: "/local/community/ha-deepal-card/",
   charger: "sensor.ohme_home_pro_status",
   power: "sensor.ohme_home_pro_power",
@@ -100,16 +106,30 @@ class DeepalHeroCard extends HTMLElement {
   setConfig(config) {
     this._config = { ...DEFAULTS, ...(config || {}) };
     if (!this._config.image_path.endsWith("/")) this._config.image_path += "/";
+    if (!EXTERIORS[this._config.exterior_color]) this._config.exterior_color = "sunset_orange";
+    // the original orange files have no prefix; every other paint colour is prefixed with its name
+    this._prefix = this._config.exterior_color === "sunset_orange" ? "" : `${this._config.exterior_color}_`;
     this._built = false;
   }
   getCardSize() { return 5; }
   getGridOptions() { return { columns: "full", rows: "auto" }; }
-  static getStubConfig() { return {}; }
+  static getStubConfig() { return { exterior_color: "sunset_orange", interior_color: "orange" }; }
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "exterior_color", selector: { select: { mode: "dropdown", options: colourOptions(EXTERIORS) } } },
+        { name: "interior_color", selector: { select: { mode: "dropdown", options: colourOptions(INTERIORS) } } },
+        { name: "outside_temp", selector: { entity: { domain: "sensor", device_class: "temperature" } } },
+      ],
+      computeLabel: (f) => ({ exterior_color: "Exterior colour", interior_color: "Interior colour", outside_temp: "Outside temperature sensor" }[f.name] || f.name),
+      computeHelper: (f) => (f.name === "interior_color" ? "Shown through the glass roof on the map marker. The side view has tinted windows, so it looks the same there." : undefined),
+    };
+  }
 
   _build() {
     const c = this._config;
     const root = this.shadowRoot || this.attachShadow({ mode: "open" });
-    const imgs = IMAGES.map((n) => `<img data-img="${n}" src="${c.image_path}${n}.webp" alt="" decoding="async">`).join("");
+    const imgs = IMAGES.map((n) => `<img data-img="${n}" src="${c.image_path}${this._prefix}${n}.webp" alt="" decoding="async">`).join("");
     root.innerHTML = `<style>${STYLE}</style><ha-card><div class="stage">${imgs}${SVG}
       <div class="t big left" data-e="battery" style="left:4.5%;top:13%"></div>
       <div class="t dim left" data-e="range" style="left:4.8%;top:27%"></div>
@@ -127,7 +147,7 @@ class DeepalHeroCard extends HTMLElement {
         <div class="ic" data-e="boot" data-i="boot"><ha-icon icon="mdi:car-back"></ha-icon></div>
       </div></div></ha-card>`;
     root.querySelectorAll("img").forEach((im) => im.addEventListener("error", () => {
-      if (!im.dataset.fb) { im.dataset.fb = "1"; im.src = `${CDN}${im.dataset.img}.webp`; }
+      if (!im.dataset.fb) { im.dataset.fb = "1"; im.src = `${CDN}${this._prefix}${im.dataset.img}.webp`; }
     }));
     root.querySelectorAll("[data-e]").forEach((el) => el.addEventListener("click", () => {
       const id = c[el.dataset.e];
@@ -340,13 +360,31 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 
 class DeepalMapCard extends HTMLElement {
   setConfig(config) {
-    this._config = { entity: "device_tracker.outside_deepal_location", mode: "live", height: null, image_path: "/local/community/ha-deepal-card/", ...(config || {}) };
+    this._config = { entity: "device_tracker.outside_deepal_location", mode: "live", height: null, image_path: "/local/community/ha-deepal-card/",
+      exterior_color: "sunset_orange", interior_color: "orange", ...(config || {}) };
+    const C = window.DeepalCardColours || { EXTERIORS: { sunset_orange: 1 }, INTERIORS: { orange: 1 } };
+    if (!C.EXTERIORS[this._config.exterior_color]) this._config.exterior_color = "sunset_orange";
+    if (!C.INTERIORS[this._config.interior_color]) this._config.interior_color = "orange";
+    this._markerFile = `car_top_${this._config.exterior_color}_${this._config.interior_color}.png`;
     this._layer = "dark"; this._follow = true; this._range = "week";
     try { this._layer = localStorage.getItem("deepal-map-layer") || "dark"; } catch (e) { /* storage can be unavailable */ }
     if (!LAYERS[this._layer]) this._layer = "dark";
   }
   getCardSize() { return this._config.mode === "trips" ? 10 : 5; }
   getGridOptions() { return { columns: "full", rows: "auto" }; }
+  static getStubConfig() { return { mode: "live" }; }
+  static getConfigForm() {
+    const C = window.DeepalCardColours;
+    return {
+      schema: [
+        { name: "entity", selector: { entity: { domain: "device_tracker" } } },
+        { name: "mode", selector: { select: { mode: "dropdown", options: [{ value: "live", label: "Live map" }, { value: "trips", label: "Live map with trips and timeline" }] } } },
+        { name: "exterior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.EXTERIORS) } } },
+        { name: "interior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.INTERIORS) } } },
+      ],
+      computeLabel: (f) => ({ entity: "Car location", mode: "Layout", exterior_color: "Exterior colour", interior_color: "Interior colour" }[f.name] || f.name),
+    };
+  }
 
   set hass(hass) {
     this._hass = hass;
@@ -386,9 +424,9 @@ class DeepalMapCard extends HTMLElement {
     const map = this._map = L.map(this._$("map"), { zoomControl: false, attributionControl: true, zoomSnap: 0.25 })
       .setView(pos ? pos.p : [54, -2], pos ? 16 : 6);
     this._setLayer(this._layer);
-    const img = this._config.image_path + "car_top.png";
+    const img = this._config.image_path + this._markerFile;
     const icon = L.divIcon({ className: "", iconSize: [34, 68], iconAnchor: [17, 34],
-      html: `<div class="caricon" style="width:34px;height:68px"><div class="halo"></div><img class="car" src="${img}" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${IMG_CDN}car_top.png'}"></div>` });
+      html: `<div class="caricon" style="width:34px;height:68px"><div class="halo"></div><img class="car" src="${img}" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${IMG_CDN}${this._markerFile}'}"></div>` });
     this._marker = L.marker(pos ? pos.p : [54, -2], { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
     this._cur = pos ? pos.p : null; this._lastT = pos ? pos.t : 0; this._heading = (pos && pos.heading) || 0;
     this._rotate(this._heading, true);

@@ -1,7 +1,13 @@
-/* Deepal S07 hero card for Home Assistant. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.2.0";
+/* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). MIT licence. No personal data lives in this file: entities are set in the dashboard config. */
+const VERSION = "0.3.0";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
+const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
+const INTERIORS = { orange: "Orange", black: "Black", white: "White" };
+const colourOptions = (o) => Object.entries(o).map(([value, label]) => ({ value, label }));
+window.DeepalCardColours = { EXTERIORS, INTERIORS, colourOptions };
 const DEFAULTS = {
+  exterior_color: "sunset_orange",
+  interior_color: "orange",
   image_path: "/local/community/ha-deepal-card/",
   charger: "sensor.ohme_home_pro_status",
   power: "sensor.ohme_home_pro_power",
@@ -100,16 +106,30 @@ class DeepalHeroCard extends HTMLElement {
   setConfig(config) {
     this._config = { ...DEFAULTS, ...(config || {}) };
     if (!this._config.image_path.endsWith("/")) this._config.image_path += "/";
+    if (!EXTERIORS[this._config.exterior_color]) this._config.exterior_color = "sunset_orange";
+    // the original orange files have no prefix; every other paint colour is prefixed with its name
+    this._prefix = this._config.exterior_color === "sunset_orange" ? "" : `${this._config.exterior_color}_`;
     this._built = false;
   }
   getCardSize() { return 5; }
   getGridOptions() { return { columns: "full", rows: "auto" }; }
-  static getStubConfig() { return {}; }
+  static getStubConfig() { return { exterior_color: "sunset_orange", interior_color: "orange" }; }
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "exterior_color", selector: { select: { mode: "dropdown", options: colourOptions(EXTERIORS) } } },
+        { name: "interior_color", selector: { select: { mode: "dropdown", options: colourOptions(INTERIORS) } } },
+        { name: "outside_temp", selector: { entity: { domain: "sensor", device_class: "temperature" } } },
+      ],
+      computeLabel: (f) => ({ exterior_color: "Exterior colour", interior_color: "Interior colour", outside_temp: "Outside temperature sensor" }[f.name] || f.name),
+      computeHelper: (f) => (f.name === "interior_color" ? "Shown through the glass roof on the map marker. The side view has tinted windows, so it looks the same there." : undefined),
+    };
+  }
 
   _build() {
     const c = this._config;
     const root = this.shadowRoot || this.attachShadow({ mode: "open" });
-    const imgs = IMAGES.map((n) => `<img data-img="${n}" src="${c.image_path}${n}.webp" alt="" decoding="async">`).join("");
+    const imgs = IMAGES.map((n) => `<img data-img="${n}" src="${c.image_path}${this._prefix}${n}.webp" alt="" decoding="async">`).join("");
     root.innerHTML = `<style>${STYLE}</style><ha-card><div class="stage">${imgs}${SVG}
       <div class="t big left" data-e="battery" style="left:4.5%;top:13%"></div>
       <div class="t dim left" data-e="range" style="left:4.8%;top:27%"></div>
@@ -127,7 +147,7 @@ class DeepalHeroCard extends HTMLElement {
         <div class="ic" data-e="boot" data-i="boot"><ha-icon icon="mdi:car-back"></ha-icon></div>
       </div></div></ha-card>`;
     root.querySelectorAll("img").forEach((im) => im.addEventListener("error", () => {
-      if (!im.dataset.fb) { im.dataset.fb = "1"; im.src = `${CDN}${im.dataset.img}.webp`; }
+      if (!im.dataset.fb) { im.dataset.fb = "1"; im.src = `${CDN}${this._prefix}${im.dataset.img}.webp`; }
     }));
     root.querySelectorAll("[data-e]").forEach((el) => el.addEventListener("click", () => {
       const id = c[el.dataset.e];

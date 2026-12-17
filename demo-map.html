@@ -12,7 +12,7 @@ add(now-30*36e5,route[0]);route.forEach((p,i)=>add(now-26*36e5+i*60000,p));     
 route.slice(0,25).forEach((p,i)=>add(now-3*36e5+i*60000,p));                              // today
 let cur=route[24],step=24;
 const q=new URLSearchParams(location.search);
-const c=document.getElementById("c");c.setConfig({mode:q.get("mode")||"trips",image_path:"dist/"});
+const c=document.getElementById("c");c.setConfig({mode:q.get("mode")||"trips",image_path:"dist/",exterior_color:q.get("ext")||"sunset_orange",interior_color:q.get("int")||"orange"});
 const push=()=>{c.hass={states:{"device_tracker.outside_deepal_location":{state:"not_home",last_updated:new Date().toISOString(),attributes:{latitude:cur[0],longitude:cur[1]}},"zone.home":{state:"0",attributes:{latitude:route[0][0],longitude:route[0][1],radius:120,friendly_name:"Home"}}},callWS:async()=>({"device_tracker.outside_deepal_location":hist})}};
 push();
 if(q.get("move"))setInterval(()=>{step=Math.min(step+1,40);cur=route[step];push()},4000);

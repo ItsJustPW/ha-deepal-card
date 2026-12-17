@@ -1,12 +1,103 @@
-# Deepal S07 card for Home Assistant
+# Deepal S07 Card for Home Assistant
 
-An animated dashboard card for a Deepal S07: plug and charging state, locks, boot, lights, cabin heating and tyre pressures.
+Created by **Paul Whittle** ([@ItsJustPW](https://github.com/ItsJustPW)).
 
-Install through HACS as a custom repository (type: Dashboard), then add a card:
+I built this because I wanted my Changan Deepal S07 to look as good in Home Assistant as it does on the drive. It is two dashboard cards in one package: an animated picture of the car that reflects what it is really doing, and a live map with trip history.
+
+## What you get
+
+### `deepal-hero-card`: the animated car
+
+- Shows the car unplugged, plugged in, or charging, with light flowing along the cable and the charge rate in kW while it charges
+- Door handles pop out when the car is unlocked
+- The boot opens and closes in stages rather than snapping
+- Heat rises from the roof when the cabin is pre-warming
+- Headlight and tail light glow when the lights are on
+- Icons along the top for lock, climate, steering wheel heating, defrost, lights and boot, shown only when active
+- Battery, range, inside and outside temperature, and tyre pressures
+- Sized to work properly on a phone
+
+### `deepal-map-card`: live map and trips
+
+- Street, dark and satellite maps, with no account or API key needed
+- The car glides between position updates and turns to face its direction of travel
+- A list of trips by day, week or month, with time, distance and average speed
+- Pick a trip and drag the timeline to move the car along the route, or press play
+- It stores nothing itself. History comes from Home Assistant, and it never looks back more than 31 days
+
+## Colours
+
+Every UK paint colour is included, and the car on your dashboard will match the one on your drive.
+
+| Setting | Options |
+|---|---|
+| `exterior_color` | `sunset_orange` (default), `comet_white`, `eclipse_black`, `lunar_grey`, `nebula_green` |
+| `interior_color` | `orange` (default), `black`, `white` |
+
+The exterior colour changes every view of the car. The interior colour shows through the glass roof on the map marker. The side view has tinted windows, so the interior looks the same there.
+
+You can pick both from dropdowns in the card's visual editor, or set them in YAML.
+
+## Install
+
+Home Assistant 2026.11 or newer (Marketplace):
+
+1. Go to **Settings > Marketplace**
+2. Open the three-dot menu and choose **Custom repositories**
+3. Add `https://github.com/ItsJustPW/ha-deepal-card` with the type **Dashboard**
+4. Find **Deepal S07 Card** and choose **Download**
+5. Refresh your browser or app
+
+On older versions, the same steps work in HACS.
+
+## Use
 
 ```yaml
 type: custom:deepal-hero-card
+exterior_color: sunset_orange
+interior_color: orange
 outside_temp: sensor.your_outdoor_temperature
 ```
 
-Every entity can be overridden in the card config. Car images were generated for this project.
+```yaml
+type: custom:deepal-map-card
+mode: trips            # or "live" for the compact map only
+entity: device_tracker.outside_deepal_location
+exterior_color: sunset_orange
+interior_color: orange
+```
+
+### Entities
+
+The defaults match the Deepal and Ohme integrations as they are named on my system. Override any of them on the hero card if yours differ:
+
+| Option | Default |
+|---|---|
+| `charger` | `sensor.ohme_home_pro_status` |
+| `power` | `sensor.ohme_home_pro_power` |
+| `lock` | `lock.outside_deepal_doors` |
+| `boot` | `binary_sensor.outside_deepal_trunk_open` |
+| `battery` | `sensor.outside_deepal_battery` |
+| `range` | `sensor.deepal_range` |
+| `inside_temp` | `sensor.outside_deepal_inside_temperature` |
+| `outside_temp` | none |
+| `climate` | `climate.outside_deepal_cabin_climate` |
+| `wheel_heat` | `switch.outside_deepal_steering_wheel_heating` |
+| `defrost` | `binary_sensor.outside_deepal_defrost_on` |
+| `lights` | `binary_sensor.outside_deepal_position_lamp_on` |
+| `tyre_front` | `sensor.deepal_tyre_front_left` |
+| `tyre_rear` | `sensor.deepal_tyre_rear_left` |
+
+The charger sensor is expected to report `unplugged`, `plugged_in` or `charging`.
+
+## Good to know
+
+- Trip history depends on how long your Home Assistant recorder keeps data. The default is 10 days.
+- The map loads its tiles from OpenStreetMap and Esri, and the map library from jsDelivr, so it needs an internet connection.
+- The car images were generated with AI for this project. They are illustrations, not official photography.
+
+## Credit and licence
+
+Copyright © 2026 Paul Whittle. Released under the MIT licence: you are free to use, change and share this, as long as the copyright notice and credit stay with it. See [LICENSE](LICENSE).
+
+This is a personal project. It is not affiliated with or endorsed by Changan, Deepal or Ohme.

@@ -122,13 +122,31 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 
 class DeepalMapCard extends HTMLElement {
   setConfig(config) {
-    this._config = { entity: "device_tracker.outside_deepal_location", mode: "live", height: null, image_path: "/local/community/ha-deepal-card/", ...(config || {}) };
+    this._config = { entity: "device_tracker.outside_deepal_location", mode: "live", height: null, image_path: "/local/community/ha-deepal-card/",
+      exterior_color: "sunset_orange", interior_color: "orange", ...(config || {}) };
+    const C = window.DeepalCardColours || { EXTERIORS: { sunset_orange: 1 }, INTERIORS: { orange: 1 } };
+    if (!C.EXTERIORS[this._config.exterior_color]) this._config.exterior_color = "sunset_orange";
+    if (!C.INTERIORS[this._config.interior_color]) this._config.interior_color = "orange";
+    this._markerFile = `car_top_${this._config.exterior_color}_${this._config.interior_color}.png`;
     this._layer = "dark"; this._follow = true; this._range = "week";
     try { this._layer = localStorage.getItem("deepal-map-layer") || "dark"; } catch (e) { /* storage can be unavailable */ }
     if (!LAYERS[this._layer]) this._layer = "dark";
   }
   getCardSize() { return this._config.mode === "trips" ? 10 : 5; }
   getGridOptions() { return { columns: "full", rows: "auto" }; }
+  static getStubConfig() { return { mode: "live" }; }
+  static getConfigForm() {
+    const C = window.DeepalCardColours;
+    return {
+      schema: [
+        { name: "entity", selector: { entity: { domain: "device_tracker" } } },
+        { name: "mode", selector: { select: { mode: "dropdown", options: [{ value: "live", label: "Live map" }, { value: "trips", label: "Live map with trips and timeline" }] } } },
+        { name: "exterior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.EXTERIORS) } } },
+        { name: "interior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.INTERIORS) } } },
+      ],
+      computeLabel: (f) => ({ entity: "Car location", mode: "Layout", exterior_color: "Exterior colour", interior_color: "Interior colour" }[f.name] || f.name),
+    };
+  }
 
   set hass(hass) {
     this._hass = hass;
@@ -168,9 +186,9 @@ class DeepalMapCard extends HTMLElement {
     const map = this._map = L.map(this._$("map"), { zoomControl: false, attributionControl: true, zoomSnap: 0.25 })
       .setView(pos ? pos.p : [54, -2], pos ? 16 : 6);
     this._setLayer(this._layer);
-    const img = this._config.image_path + "car_top.png";
+    const img = this._config.image_path + this._markerFile;
     const icon = L.divIcon({ className: "", iconSize: [34, 68], iconAnchor: [17, 34],
-      html: `<div class="caricon" style="width:34px;height:68px"><div class="halo"></div><img class="car" src="${img}" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${IMG_CDN}car_top.png'}"></div>` });
+      html: `<div class="caricon" style="width:34px;height:68px"><div class="halo"></div><img class="car" src="${img}" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${IMG_CDN}${this._markerFile}'}"></div>` });
     this._marker = L.marker(pos ? pos.p : [54, -2], { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
     this._cur = pos ? pos.p : null; this._lastT = pos ? pos.t : 0; this._heading = (pos && pos.heading) || 0;
     this._rotate(this._heading, true);
