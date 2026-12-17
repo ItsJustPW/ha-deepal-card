@@ -1,0 +1,350 @@
+/* Deepal live map and trips card. Reads location history from Home Assistant on demand and stores nothing itself. */
+(() => {
+const LEAFLET = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/";
+const IMG_CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
+const MAX_DAYS = 31;
+const LAYERS = {
+  street: { name: "Street", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { maxZoom: 19, attribution: "© OpenStreetMap" } },
+  dark: { name: "Dark", url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", opts: { maxZoom: 20, subdomains: "abcd", attribution: "© OpenStreetMap © CARTO" } },
+  satellite: { name: "Satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", opts: { maxZoom: 19, attribution: "© Esri" } },
+};
+let leafletPromise;
+const loadLeaflet = () => leafletPromise || (leafletPromise = new Promise((res, rej) => {
+  if (window.L && window.L.map) return res(window.L);
+  const s = document.createElement("script"); s.src = LEAFLET + "leaflet.js";
+  s.onload = () => res(window.L); s.onerror = () => rej(new Error("Map library failed to load")); document.head.appendChild(s);
+}));
+
+const R = 6371000, rad = (d) => d * Math.PI / 180;
+const dist = (a, b) => { // metres
+  const dLat = rad(b[0] - a[0]), dLon = rad(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+};
+const bearing = (a, b) => {
+  const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
+  const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+};
+const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+const miles = (m) => m / 1609.344;
+const fmtDur = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+const dayLabel = (t) => {
+  const d = new Date(t), now = new Date(), y = new Date(now.getTime() - 864e5);
+  if (dayKey(d) === dayKey(now)) return "Today";
+  if (dayKey(d) === dayKey(y)) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
+};
+
+/* Split a list of {t, p:[lat,lon]} into trips: runs of movement with no pause longer than 5 minutes. */
+function findTrips(points) {
+  const trips = []; let cur = null, lastMove = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], d = dist(a.p, b.p), dt = b.t - a.t;
+    const moving = d > 30 && dt > 0 && d / (dt / 1000) < 70; // ignore GPS jumps faster than 250 km/h
+    if (moving) {
+      if (!cur) cur = { pts: [a], dist: 0 };
+      cur.pts.push(b); cur.dist += d; lastMove = b.t;
+    } else if (cur && b.t - lastMove > 5 * 60000) { trips.push(cur); cur = null; }
+  }
+  if (cur) trips.push(cur);
+  return trips.filter((t) => t.dist > 300 && t.pts.length > 2).map((t) => {
+    const start = t.pts[0].t, end = t.pts[t.pts.length - 1].t;
+    let acc = 0; const cum = [0];
+    for (let i = 1; i < t.pts.length; i++) { acc += dist(t.pts[i - 1].p, t.pts[i].p); cum.push(acc); }
+    return { pts: t.pts, cum, dist: acc, start, end, dur: end - start };
+  }).reverse();
+}
+
+const STYLE = `
+:host{display:block}
+ha-card{overflow:hidden;border-radius:22px;border:1px solid rgba(255,255,255,.08);background:#17181c;color:#fff;
+  font-family:var(--paper-font-body1_-_font-family,system-ui,sans-serif);container-type:inline-size}
+.mapwrap{position:relative}
+#map{width:100%;background:#101114;z-index:0}
+.leaflet-container{font:inherit;background:#101114}
+.leaflet-control-attribution{background:rgba(0,0,0,.45)!important;color:rgba(255,255,255,.6)!important;font-size:9px!important}
+.leaflet-control-attribution a{color:inherit!important}
+.car{transition:transform .8s ease;transform-origin:50% 50%;width:100%;height:100%;display:block;
+  filter:drop-shadow(0 3px 5px rgba(0,0,0,.6))}
+.halo{position:absolute;inset:-30%;border-radius:50%;background:radial-gradient(circle,rgba(244,96,30,.45),rgba(244,96,30,0) 65%);animation:halo 2.4s ease-out infinite}
+@keyframes halo{0%{transform:scale(.6);opacity:.9}100%{transform:scale(1.5);opacity:0}}
+.caricon{position:relative}
+.ctl{position:absolute;z-index:500;display:flex;gap:6px}
+.ctl.tl{top:10px;left:10px}.ctl.tr{top:10px;right:10px;flex-direction:column}
+.pill{display:flex;background:rgba(18,19,23,.82);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:3px;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.pill button{all:unset;cursor:pointer;font-size:12px;font-weight:600;padding:5px 10px;border-radius:999px;color:rgba(255,255,255,.75);transition:background .25s,color .25s}
+.pill button.on{background:#F4601E;color:#fff}
+.round{all:unset;cursor:pointer;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(18,19,23,.82);
+  border:1px solid rgba(255,255,255,.14);color:#fff;--mdc-icon-size:18px;transition:border-color .25s,color .25s}
+.round.on{border-color:#F4601E;color:#FFB37A}
+.status{position:absolute;z-index:500;left:10px;bottom:10px;background:rgba(18,19,23,.82);border:1px solid rgba(255,255,255,.14);
+  border-radius:12px;padding:6px 10px;font-size:12px;font-weight:600;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.status small{display:block;font-weight:500;color:rgba(255,255,255,.65);font-size:11px}
+.panel{padding:12px 14px 14px}
+.scrub{display:none;padding:10px 14px 4px;border-bottom:1px solid rgba(255,255,255,.07)}
+.scrub.on{display:block;animation:rise .35s ease-out both}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.scrub .row{display:flex;align-items:center;gap:10px}
+.scrub .meta{display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.7);margin-top:2px}
+.scrub .meta b{color:#fff;font-size:14px}
+.play{all:unset;cursor:pointer;width:38px;height:38px;border-radius:50%;background:#F4601E;display:grid;place-items:center;flex:none;--mdc-icon-size:22px}
+input[type=range]{flex:1;appearance:none;-webkit-appearance:none;height:28px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,#F4601E var(--p,0%),rgba(255,255,255,.16) var(--p,0%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:rgba(255,255,255,.16)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:#F4601E}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:#fff;margin-top:-7px;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:#fff}
+.filters{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.sum{font-size:12px;color:rgba(255,255,255,.65)}
+.day{font-size:12px;font-weight:700;color:rgba(255,255,255,.6);text-transform:uppercase;letter-spacing:.06em;margin:12px 2px 6px;display:flex;justify-content:space-between}
+.trip{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;margin-bottom:6px;border-radius:14px;
+  background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);transition:background .25s,border-color .25s,transform .15s}
+.trip:active{transform:scale(.985)}
+.trip.on{background:rgba(244,96,30,.16);border-color:rgba(244,96,30,.7)}
+.trip .dot{width:34px;height:34px;border-radius:50%;background:rgba(244,96,30,.18);color:#FFB37A;display:grid;place-items:center;flex:none;--mdc-icon-size:18px}
+.trip .a{flex:1;min-width:0}.trip .a b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trip .a span{font-size:12px;color:rgba(255,255,255,.65)}
+.trip .b{text-align:right;font-size:13px;font-weight:700}.trip .b span{display:block;font-size:11px;font-weight:500;color:rgba(255,255,255,.6)}
+.empty{padding:18px 4px;text-align:center;color:rgba(255,255,255,.6);font-size:13px}
+.list{max-height:46vh;overflow:auto;-webkit-overflow-scrolling:touch}
+`;
+
+class DeepalMapCard extends HTMLElement {
+  setConfig(config) {
+    this._config = { entity: "device_tracker.outside_deepal_location", mode: "live", height: null, image_path: "/local/community/ha-deepal-card/", ...(config || {}) };
+    this._layer = "dark"; this._follow = true; this._range = "week";
+    try { this._layer = localStorage.getItem("deepal-map-layer") || "dark"; } catch (e) { /* storage can be unavailable */ }
+    if (!LAYERS[this._layer]) this._layer = "dark";
+  }
+  getCardSize() { return this._config.mode === "trips" ? 10 : 5; }
+  getGridOptions() { return { columns: "full", rows: "auto" }; }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._config) return;
+    if (!this._built) { this._built = true; this._build(); }
+    this._onState();
+  }
+  disconnectedCallback() { cancelAnimationFrame(this._raf); cancelAnimationFrame(this._playRaf); }
+  connectedCallback() { if (this._map) setTimeout(() => this._map.invalidateSize(), 60); }
+
+  _pos() {
+    const st = this._hass.states[this._config.entity];
+    if (!st || st.attributes.latitude == null) return null;
+    return { p: [st.attributes.latitude, st.attributes.longitude], t: Date.parse(st.last_updated) || Date.now(), state: st.state, heading: st.attributes.heading };
+  }
+
+  async _build() {
+    const trips = this._config.mode === "trips";
+    const h = this._config.height || (trips ? "46vh" : "240px");
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `<link rel="stylesheet" href="${LEAFLET}leaflet.css"><style>${STYLE}</style><ha-card>
+      <div class="mapwrap"><div id="map" style="height:${h}"></div>
+        <div class="ctl tl"><div class="pill" id="layers">${Object.entries(LAYERS).map(([k, v]) => `<button data-l="${k}">${v.name}</button>`).join("")}</div></div>
+        <div class="ctl tr"><button class="round on" id="follow" title="Follow the car"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button></div>
+        <div class="status" id="status"></div></div>
+      ${trips ? `<div class="scrub" id="scrub"><div class="row"><button class="play" id="play"><ha-icon icon="mdi:play"></ha-icon></button>
+        <input type="range" id="slider" min="0" max="1000" value="0"></div>
+        <div class="meta"><b id="stime"></b><span id="sinfo"></span></div></div>
+      <div class="panel"><div class="filters"><div class="pill" id="ranges"><button data-r="day">Day</button><button data-r="week">Week</button><button data-r="month">Month</button></div>
+        <div class="sum" id="sum"></div></div><div class="list" id="list"><div class="empty">Loading trips…</div></div></div>` : ""}
+      </ha-card>`;
+    this._$ = (id) => root.getElementById(id);
+    let L;
+    try { L = await loadLeaflet(); } catch (e) { this._$("status").textContent = "Map could not load. Check the internet connection."; return; }
+    this._L = L;
+    const pos = this._pos();
+    const map = this._map = L.map(this._$("map"), { zoomControl: false, attributionControl: true, zoomSnap: 0.25 })
+      .setView(pos ? pos.p : [54, -2], pos ? 16 : 6);
+    this._setLayer(this._layer);
+    const img = this._config.image_path + "car_top.png";
+    const icon = L.divIcon({ className: "", iconSize: [34, 68], iconAnchor: [17, 34],
+      html: `<div class="caricon" style="width:34px;height:68px"><div class="halo"></div><img class="car" src="${img}" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${IMG_CDN}car_top.png'}"></div>` });
+    this._marker = L.marker(pos ? pos.p : [54, -2], { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
+    this._cur = pos ? pos.p : null; this._lastT = pos ? pos.t : 0; this._heading = (pos && pos.heading) || 0;
+    this._rotate(this._heading, true);
+    this._trail = L.polyline([], { color: "#F4601E", weight: 4, opacity: 0.85, lineCap: "round" }).addTo(map);
+    map.on("dragstart", () => this._setFollow(false));
+    this._$("layers").addEventListener("click", (e) => { const k = e.target.dataset.l; if (k) this._setLayer(k); });
+    this._$("follow").addEventListener("click", () => { this._selectTrip(null); this._setFollow(true); });
+    new ResizeObserver(() => map.invalidateSize()).observe(this._$("map"));
+    if (trips) {
+      this._$("ranges").addEventListener("click", (e) => { const r = e.target.dataset.r; if (r) { this._range = r; this._renderList(); } });
+      this._$("slider").addEventListener("input", (e) => { this._stopPlay(); this._scrubTo(e.target.value / 1000); });
+      this._$("play").addEventListener("click", () => (this._playing ? this._stopPlay() : this._startPlay()));
+      this._$("list").addEventListener("click", (e) => { const b = e.target.closest(".trip"); if (b) this._selectTrip(this._trips[+b.dataset.i]); });
+    }
+    this._ready = true;
+    this._onState();
+    this._loadHistory();
+  }
+
+  _setLayer(k) {
+    const L = this._L; this._layer = k;
+    if (this._tiles) this._map.removeLayer(this._tiles);
+    this._tiles = L.tileLayer(LAYERS[k].url, LAYERS[k].opts).addTo(this._map);
+    this.shadowRoot.querySelectorAll("#layers button").forEach((b) => b.classList.toggle("on", b.dataset.l === k));
+    try { localStorage.setItem("deepal-map-layer", k); } catch (e) { /* ignore */ }
+  }
+  _setFollow(on) {
+    this._follow = on; this._$("follow").classList.toggle("on", on);
+    if (on && this._cur) this._map.flyTo(this._cur, Math.max(this._map.getZoom(), 15), { duration: 0.8 });
+  }
+  _rotate(deg, instant) {
+    const el = this._marker && this._marker.getElement() && this._marker.getElement().querySelector(".car");
+    if (!el) return;
+    // take the short way round so the car never spins through 300 degrees
+    const prev = this._rot == null ? deg : this._rot; let d = ((deg - prev + 540) % 360) - 180;
+    this._rot = prev + d; el.style.transition = instant ? "none" : ""; el.style.transform = `rotate(${this._rot}deg)`;
+  }
+
+  /* live position: glide from the last fix to the new one instead of jumping */
+  _onState() {
+    if (!this._ready) return;
+    const pos = this._pos(); if (!pos) { this._$("status").textContent = "No location yet"; return; }
+    const st = this._$("status"); const zone = pos.state === "not_home" ? "Away" : pos.state.replace(/_/g, " ");
+    const html = `${zone.charAt(0).toUpperCase() + zone.slice(1)}<small>Updated ${fmtTime(pos.t)}</small>`;
+    if (!this._selected && st.dataset.h !== html) { st.dataset.h = html; st.innerHTML = html; }
+    if (this._selected) return; // viewing a past trip, leave the marker alone
+    if (!this._cur) { this._cur = pos.p; this._marker.setLatLng(pos.p); this._lastT = pos.t; return; }
+    if (pos.t === this._lastT) return;
+    const from = this._marker.getLatLng(), a = [from.lat, from.lng], d = dist(a, pos.p);
+    const gap = Math.min(Math.max(pos.t - this._lastT, 1500), 60000); this._lastT = pos.t;
+    if (d < 4) return;
+    this._rotate(bearing(a, pos.p));
+    this._glide(a, pos.p, d > 3000 ? 1200 : gap);
+    this._trail.addLatLng(pos.p);
+    this._cur = pos.p;
+  }
+  _glide(a, b, ms) {
+    cancelAnimationFrame(this._raf); const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min((now - t0) / ms, 1), p = lerp(a, b, t);
+      this._marker.setLatLng(p);
+      if (this._follow && !this._selected) this._map.panTo(p, { animate: false });
+      if (t < 1) this._raf = requestAnimationFrame(step);
+    };
+    this._raf = requestAnimationFrame(step);
+  }
+
+  async _loadHistory() {
+    const end = new Date(), days = this._config.mode === "trips" ? MAX_DAYS : 1;
+    const start = new Date(end.getTime() - days * 864e5);
+    let res;
+    try {
+      res = await this._hass.callWS({ type: "history/history_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
+        entity_ids: [this._config.entity], minimal_response: false, no_attributes: false, significant_changes_only: false });
+    } catch (e) { if (this._$("list")) this._$("list").innerHTML = `<div class="empty">Trip history could not be loaded.</div>`; return; }
+    const rows = (res && res[this._config.entity]) || [];
+    const pts = []; let last = null;
+    for (const r of rows) {
+      const a = r.a || r.attributes || {}; if (a.latitude == null) continue;
+      const t = (r.lu != null ? r.lu * 1000 : Date.parse(r.last_updated)); const p = [a.latitude, a.longitude];
+      if (last && last.p[0] === p[0] && last.p[1] === p[1]) { last.t2 = t; continue; }
+      last = { t, p }; pts.push(last);
+    }
+    this._points = pts;
+    // today's trail on the live view
+    const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    if (!this._selected) this._trail.setLatLngs(pts.filter((x) => x.t >= midnight.getTime()).map((x) => x.p));
+    if (this._config.mode === "trips") { this._trips = findTrips(pts); this._oldest = pts.length ? pts[0].t : Date.now(); this._renderList(); }
+  }
+
+  _place(p) {
+    for (const [id, st] of Object.entries(this._hass.states)) {
+      if (!id.startsWith("zone.")) continue; const a = st.attributes;
+      if (a.latitude != null && dist(p, [a.latitude, a.longitude]) <= (a.radius || 100)) return a.friendly_name || "Zone";
+    }
+    return null;
+  }
+  _renderList() {
+    const list = this._$("list"); if (!list || !this._trips) return;
+    this.shadowRoot.querySelectorAll("#ranges button").forEach((b) => b.classList.toggle("on", b.dataset.r === this._range));
+    const now = Date.now(), span = { day: 1, week: 7, month: MAX_DAYS }[this._range] * 864e5;
+    const from = this._range === "day" ? new Date().setHours(0, 0, 0, 0) : now - span;
+    const shown = this._trips.map((t, i) => ({ t, i })).filter((x) => x.t.start >= from);
+    const total = shown.reduce((s, x) => s + x.t.dist, 0);
+    this._$("sum").textContent = shown.length ? `${shown.length} trip${shown.length > 1 ? "s" : ""} · ${miles(total).toFixed(1)} mi` : "";
+    if (!shown.length) {
+      const have = Math.max(1, Math.round((now - (this._oldest || now)) / 864e5));
+      list.innerHTML = `<div class="empty">No trips in this period.<br>Home Assistant currently holds about ${have} day${have > 1 ? "s" : ""} of location history.</div>`; return;
+    }
+    let html = "", key = "";
+    for (const { t, i } of shown) {
+      const k = dayKey(t.start);
+      if (k !== key) { key = k; const dayTrips = shown.filter((x) => dayKey(x.t.start) === k);
+        html += `<div class="day"><span>${dayLabel(t.start)}</span><span>${miles(dayTrips.reduce((s, x) => s + x.t.dist, 0)).toFixed(1)} mi</span></div>`; }
+      const a = this._place(t.pts[0].p), b = this._place(t.pts[t.pts.length - 1].p);
+      const title = a && b ? `${a} to ${b}` : a ? `From ${a}` : b ? `To ${b}` : "Journey";
+      html += `<button class="trip${this._selected === t ? " on" : ""}" data-i="${i}"><div class="dot"><ha-icon icon="mdi:map-marker-path"></ha-icon></div>
+        <div class="a"><b>${title}</b><span>${fmtTime(t.start)} to ${fmtTime(t.end)} · ${fmtDur(t.dur)}</span></div>
+        <div class="b">${miles(t.dist).toFixed(1)} mi<span>${(miles(t.dist) / (t.dur / 36e5 || 1)).toFixed(0)} mph avg</span></div></button>`;
+    }
+    list.innerHTML = html;
+  }
+
+  _selectTrip(trip) {
+    const L = this._L; this._stopPlay();
+    (this._tripLayers || []).forEach((l) => this._map.removeLayer(l)); this._tripLayers = [];
+    this._selected = trip || null;
+    if (this._$("scrub")) this._$("scrub").classList.toggle("on", !!trip);
+    if (!trip) {
+      this._trail.setStyle({ opacity: 0.85 });
+      if (this._cur) { this._marker.setLatLng(this._cur); this._rotate(this._heading || 0); }
+      this._$("status").dataset.h = ""; this._onState(); this._renderList(); return;
+    }
+    this._setFollow(false); this._trail.setStyle({ opacity: 0 });
+    const line = trip.pts.map((x) => x.p);
+    const dot = (p, c) => L.circleMarker(p, { radius: 6, color: "#fff", weight: 2, fillColor: c, fillOpacity: 1 });
+    this._tripLayers = [L.polyline(line, { color: "#fff", weight: 8, opacity: 0.9, lineCap: "round" }),
+      L.polyline(line, { color: "#F4601E", weight: 5, opacity: 1, lineCap: "round" }),
+      this._done = L.polyline([], { color: "#7a2a08", weight: 5, opacity: 0.0 }), dot(line[0], "#3ddc84"), dot(line[line.length - 1], "#ff3b30")];
+    this._tripLayers.forEach((l) => l.addTo(this._map));
+    this._map.flyToBounds(L.latLngBounds(line), { padding: [36, 36], duration: 0.9 });
+    this._$("slider").value = 0; this._scrubTo(0, true);
+    this._$("status").innerHTML = `${dayLabel(trip.start)}<small>${miles(trip.dist).toFixed(1)} mi · ${fmtDur(trip.dur)}</small>`;
+    this._renderList();
+  }
+  /* move the car to a fraction (0 to 1) of the selected trip's duration */
+  _scrubTo(f, instant) {
+    const trip = this._selected; if (!trip) return;
+    const t = trip.start + f * trip.dur, pts = trip.pts;
+    let i = 1; while (i < pts.length - 1 && pts[i].t < t) i++;
+    const a = pts[i - 1], b = pts[i], seg = b.t - a.t || 1, k = Math.min(Math.max((t - a.t) / seg, 0), 1);
+    const p = lerp(a.p, b.p, k);
+    this._marker.setLatLng(p);
+    if (dist(a.p, b.p) > 3) this._rotate(bearing(a.p, b.p), instant);
+    const mph = miles(dist(a.p, b.p)) / (seg / 36e5);
+    const done = miles(trip.cum[i - 1] + (trip.cum[i] - trip.cum[i - 1]) * k);
+    this._$("stime").textContent = fmtTime(t);
+    this._$("sinfo").textContent = `${done.toFixed(1)} of ${miles(trip.dist).toFixed(1)} mi · ${Math.round(mph)} mph`;
+    this._$("slider").style.setProperty("--p", `${f * 100}%`);
+    if (this._playing && !this._map.getBounds().pad(-0.15).contains(p)) this._map.panTo(p, { animate: true, duration: 0.5 });
+  }
+  _startPlay() {
+    const s = this._$("slider"); if (!this._selected) return;
+    if (+s.value >= 1000) s.value = 0;
+    this._playing = true; this._$("play").firstElementChild.setAttribute("icon", "mdi:pause");
+    const total = Math.min(Math.max(this._selected.dur / 60, 12000), 40000); // whole trip in 12 to 40 seconds
+    let last = performance.now();
+    const step = (now) => {
+      if (!this._playing) return;
+      const v = Math.min(+s.value + ((now - last) / total) * 1000, 1000); last = now; s.value = v; this._scrubTo(v / 1000);
+      if (v >= 1000) return this._stopPlay();
+      this._playRaf = requestAnimationFrame(step);
+    };
+    this._playRaf = requestAnimationFrame(step);
+  }
+  _stopPlay() {
+    this._playing = false; cancelAnimationFrame(this._playRaf);
+    const b = this._$ && this._$("play"); if (b) b.firstElementChild.setAttribute("icon", "mdi:play");
+  }
+}
+if (!customElements.get("deepal-map-card")) customElements.define("deepal-map-card", DeepalMapCard);
+window.customCards = window.customCards || [];
+window.customCards.push({ type: "deepal-map-card", name: "Deepal live map", description: "Live car map with trip history and a timeline" });
+})();

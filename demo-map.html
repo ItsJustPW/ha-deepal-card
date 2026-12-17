@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deepal map demo</title>
+<style>body{margin:0;background:#0f1012;font-family:system-ui;color:#fff;padding:10px}ha-card{display:block}ha-icon{display:inline-block;width:.9em;height:.9em;border-radius:3px;background:currentColor;font-size:var(--mdc-icon-size,18px)}#wrap{max-width:390px;margin:auto}</style>
+<div id="wrap"><deepal-map-card id="c"></deepal-map-card></div>
+<script src="dist/deepal-card.js"></script>
+<script>
+// synthetic route around a fictional town, not real location data
+const base=[51.5,-0.12];const route=[];for(let i=0;i<=40;i++){route.push([base[0]+0.0009*i+0.002*Math.sin(i/5),base[1]+0.0016*i+0.003*Math.cos(i/7)-0.003])}
+const now=Date.now();const hist=[];const add=(t,p)=>hist.push({s:"not_home",a:{latitude:p[0],longitude:p[1]},lu:t/1000});
+add(now-30*36e5,route[0]);route.forEach((p,i)=>add(now-26*36e5+i*60000,p));            // yesterday out
+[...route].reverse().forEach((p,i)=>add(now-22*36e5+i*60000,p));                          // yesterday back
+route.slice(0,25).forEach((p,i)=>add(now-3*36e5+i*60000,p));                              // today
+let cur=route[24],step=24;
+const q=new URLSearchParams(location.search);
+const c=document.getElementById("c");c.setConfig({mode:q.get("mode")||"trips",image_path:"dist/"});
+const push=()=>{c.hass={states:{"device_tracker.outside_deepal_location":{state:"not_home",last_updated:new Date().toISOString(),attributes:{latitude:cur[0],longitude:cur[1]}},"zone.home":{state:"0",attributes:{latitude:route[0][0],longitude:route[0][1],radius:120,friendly_name:"Home"}}},callWS:async()=>({"device_tracker.outside_deepal_location":hist})}};
+push();
+if(q.get("move"))setInterval(()=>{step=Math.min(step+1,40);cur=route[step];push()},4000);
+window.pick=(i)=>c.shadowRoot.querySelectorAll(".trip")[i].click();
+window.scrub=(v)=>{const s=c.shadowRoot.getElementById("slider");s.value=v;s.dispatchEvent(new Event("input"))};
+</script>
