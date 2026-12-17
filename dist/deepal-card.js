@@ -223,7 +223,7 @@ const IMG_CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/
 const MAX_DAYS = 31;
 const LAYERS = {
   street: { name: "Street", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { maxZoom: 19, attribution: "© OpenStreetMap" } },
-  dark: { name: "Dark", url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", opts: { maxZoom: 20, subdomains: "abcd", attribution: "© OpenStreetMap © CARTO" } },
+  dark: { name: "Dark", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { maxZoom: 19, attribution: "© OpenStreetMap", className: "darktiles" } },
   satellite: { name: "Satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", opts: { maxZoom: 19, attribution: "© Esri" } },
 };
 let leafletPromise;
@@ -260,7 +260,13 @@ const dayLabel = (t) => {
 function findTrips(points) {
   const trips = []; let cur = null, lastMove = 0;
   for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i], d = dist(a.p, b.p), dt = b.t - a.t;
+    let a = points[i - 1]; const b = points[i], d = dist(a.p, b.p);
+    // a long silence means the car was parked at a: close the trip and time the next one from when it left
+    if (b.t - a.t > 5 * 60000) {
+      if (cur) { trips.push(cur); cur = null; }
+      a = { p: a.p, t: Math.max(a.t2 || a.t, b.t - 90000) };
+    }
+    const dt = b.t - a.t;
     const moving = d > 30 && dt > 0 && d / (dt / 1000) < 70; // ignore GPS jumps faster than 250 km/h
     if (moving) {
       if (!cur) cur = { pts: [a], dist: 0 };
@@ -283,6 +289,7 @@ ha-card{overflow:hidden;border-radius:22px;border:1px solid rgba(255,255,255,.08
 .mapwrap{position:relative}
 #map{width:100%;background:#101114;z-index:0}
 .leaflet-container{font:inherit;background:#101114}
+.darktiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.6)}
 .leaflet-control-attribution{background:rgba(0,0,0,.45)!important;color:rgba(255,255,255,.6)!important;font-size:9px!important}
 .leaflet-control-attribution a{color:inherit!important}
 .car{transition:transform .8s ease;transform-origin:50% 50%;width:100%;height:100%;display:block;
@@ -466,6 +473,7 @@ class DeepalMapCard extends HTMLElement {
       last = { t, p }; pts.push(last);
     }
     this._points = pts;
+    if (pts.length > 1 && !this._selected) { this._heading = bearing(pts[pts.length - 2].p, pts[pts.length - 1].p); this._rotate(this._heading, true); }
     // today's trail on the live view
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
     if (!this._selected) this._trail.setLatLngs(pts.filter((x) => x.t >= midnight.getTime()).map((x) => x.p));
