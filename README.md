@@ -13,7 +13,9 @@ I built this because I wanted my Changan Deepal S07 to look as good in Home Assi
 - The boot opens and closes in stages rather than snapping
 - Heat rises from the roof when the cabin is pre-warming
 - Headlight and tail light glow when the lights are on
-- Icons along the top for lock, climate, steering wheel heating, defrost, lights and boot, shown only when active
+- One-tap controls along the top: lock, cabin climate, steering wheel heating and both front seat heaters
+- Status icons for defrost, lights and boot, shown only when active
+- A larger, labelled layout on desktop and tablet screens
 - Battery, range, inside and outside temperature, and tyre pressures
 - Sized to work properly on a phone
 
@@ -124,6 +126,15 @@ The charger sensor is expected to report `unplugged`, `plugged_in` or `charging`
 
 ## Credit and licence
 
-Copyright © 2026 Paul Whittle. Released under the MIT licence: you are free to use, change and share this, as long as the copyright notice and credit stay with it. See [LICENSE](LICENSE).
+Copyright © 2026 Paul Whittle ([@ItsJustPW](https://github.com/ItsJustPW)).
+
+This card is free to use. Two conditions:
+
+- **Keep the credit.** If you share it or change it, my name and the licence stay with it.
+- **Do not sell it.** No commercial use, on its own or as part of something else.
+
+The full terms are the [PolyForm Noncommercial 1.0.0](LICENSE) licence.
+
+If you like it, a star on GitHub helps other owners find it. Found a bug or have an idea? Please [open an issue](https://github.com/ItsJustPW/ha-deepal-card/issues).
 
 This is a personal project. It is not affiliated with or endorsed by Changan, Deepal or Ohme.
