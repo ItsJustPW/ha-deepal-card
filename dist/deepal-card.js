@@ -1,5 +1,5 @@
 /* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). MIT licence. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
 const INTERIORS = { orange: "Orange", black: "Black", white: "White" };
@@ -276,6 +276,79 @@ const dayLabel = (t) => {
   return d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
 };
 
+const MAX_SPEED = 70; // metres per second, about 155 mph
+const gpsTime = (a, fallback) => { // the car's own fix time, used to judge speed between fixes
+  const g = a && a.gps_time ? Date.parse(String(a.gps_time).replace(" ", "T") + "Z") : NaN;
+  return Number.isFinite(g) ? g : fallback;
+};
+/* Drops any fix the car could not have reached from the last trusted one, then waits for the next.
+   If rejected fixes keep agreeing with each other for two minutes they are taken as the truth. */
+class Gate {
+  constructor() { this.good = null; this.pend = []; }
+  ok(a, b) { return dist(a.p, b.p) / Math.max(Math.abs(b.gt - a.gt) / 1000, 1) <= MAX_SPEED; }
+  push(f) { // returns the fixes to accept now: usually one, none when the fix is rejected
+    const valid = Number.isFinite(f.p[0]) && Number.isFinite(f.p[1]) && Math.abs(f.p[0]) <= 90 && Math.abs(f.p[1]) <= 180 && !(f.p[0] === 0 && f.p[1] === 0);
+    if (!valid) return [];
+    if (!this.good || this.ok(this.good, f)) { this.good = f; this.pend = []; return [f]; }
+    if (this.pend.length && !this.ok(this.pend[this.pend.length - 1], f)) this.pend = [];
+    this.pend.push(f);
+    if (this.pend.length >= 3 && f.gt - this.pend[0].gt >= 120000) { const out = this.pend; this.pend = []; this.good = f; return out; }
+    return [];
+  }
+}
+
+/* Road snapping. Sends the trip's coordinates to a routing service and gets back a line that follows the roads. */
+const pathCum = (line) => { const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + dist(line[i - 1], line[i])); return cum; };
+async function snapToRoads(pts, base) {
+  const n = pts.length, max = 100; let use = pts; // the public service takes 100 points a request
+  if (n > max) { use = []; for (let i = 0; i < max; i++) use.push(pts[Math.round(i * (n - 1) / (max - 1))]); }
+  let raw = 0; for (let i = 1; i < use.length; i++) raw += dist(use[i - 1].p, use[i].p);
+  const spacing = raw / (use.length - 1);
+  const coords = use.map((x) => `${x.p[1].toFixed(6)},${x.p[0].toFixed(6)}`).join(";");
+  let ts = 0; const stamps = use.map((x) => (ts = Math.max(ts + 1, Math.round(x.t / 1000)))).join(";");
+  // close fixes are matched to the roads they sit on; sparse ones are joined by the driving route between them
+  for (const svc of spacing <= 250 ? ["match", "route"] : ["route"]) {
+    try {
+      let url = `${base}/${svc}/v1/driving/${coords}?overview=full&geometries=geojson`;
+      if (svc === "match") url += `&tidy=true&gaps=ignore&radiuses=${use.map(() => 35).join(";")}&timestamps=${stamps}`;
+      const r = await fetch(url); if (!r.ok) continue;
+      const j = await r.json(); if (j.code !== "Ok") continue;
+      const line = [];
+      for (const m of svc === "match" ? j.matchings : j.routes.slice(0, 1)) for (const c of m.geometry.coordinates) line.push([c[1], c[0]]);
+      if (line.length < 2) continue;
+      const cum = pathCum(line), len = cum[cum.length - 1];
+      // protection: a snapped line that is far longer or shorter than the fixes, or starts or ends elsewhere, is not trusted
+      if (len < raw * 0.85 || len > raw * (svc === "match" ? 1.5 : 2) + 200) continue;
+      if (dist(line[0], use[0].p) > 200 || dist(line[line.length - 1], use[use.length - 1].p) > 200) continue;
+      return { line, cum, len };
+    } catch (e) { /* try the next method, then fall back to straight lines */ }
+  }
+  return null;
+}
+/* how far along the snapped line each fix sits, never going backwards */
+function alongPath(line, cum, pts) {
+  const at = []; let seg = 0, dPrev = 0;
+  for (let k = 0; k < pts.length; k++) {
+    const q = pts[k].p, cl = Math.cos(rad(q[0])), limit = dPrev + (k ? dist(pts[k - 1].p, q) : 0) * 3 + 400;
+    let best = Infinity, bd = dPrev, bs = seg;
+    for (let i = seg; i < line.length - 1 && cum[i] <= limit; i++) {
+      const ax = (line[i][1] - q[1]) * cl, ay = line[i][0] - q[0], dx = (line[i + 1][1] - q[1]) * cl - ax, dy = line[i + 1][0] - q[0] - ay;
+      const l2 = dx * dx + dy * dy, u = l2 ? Math.min(Math.max(-(ax * dx + ay * dy) / l2, 0), 1) : 0;
+      const ex = ax + dx * u, ey = ay + dy * u, e = ex * ex + ey * ey;
+      if (e < best) { best = e; bd = cum[i] + (cum[i + 1] - cum[i]) * u; bs = i; }
+    }
+    dPrev = Math.max(dPrev, bd); seg = bs; at.push(dPrev);
+  }
+  at[0] = 0; at[at.length - 1] = cum[cum.length - 1];
+  return at;
+}
+function pointAt(line, cum, d) {
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= d) lo = mid; else hi = mid; }
+  const span = cum[hi] - cum[lo], k = span ? Math.min(Math.max((d - cum[lo]) / span, 0), 1) : 0;
+  return { p: lerp(line[lo], line[hi], k), brg: span > 1 ? bearing(line[lo], line[hi]) : null };
+}
+
 /* Split a list of {t, p:[lat,lon]} into trips: runs of movement with no pause longer than 5 minutes. */
 function findTrips(points) {
   const trips = []; let cur = null, lastMove = 0;
@@ -287,14 +360,15 @@ function findTrips(points) {
       a = { p: a.p, t: Math.max(a.t2 || a.t, b.t - 90000) };
     }
     const dt = b.t - a.t;
-    const moving = d > 30 && dt > 0 && d / (dt / 1000) < 70; // ignore GPS jumps faster than 250 km/h
+    const moving = d >= 25 && dt > 0 && d / (dt / 1000) < MAX_SPEED; // ignore jumps no car could make
     if (moving) {
       if (!cur) cur = { pts: [a], dist: 0 };
       cur.pts.push(b); cur.dist += d; lastMove = b.t;
     } else if (cur && b.t - lastMove > 5 * 60000) { trips.push(cur); cur = null; }
   }
   if (cur) trips.push(cur);
-  return trips.filter((t) => t.dist > 300 && t.pts.length > 2).map((t) => {
+  // a real trip gets somewhere: this drops GPS wander around a parked car
+  return trips.filter((t) => t.dist > 300 && t.pts.length > 2 && t.pts.some((x) => dist(t.pts[0].p, x.p) > 200)).map((t) => {
     const start = t.pts[0].t, end = t.pts[t.pts.length - 1].t;
     let acc = 0; const cum = [0];
     for (let i = 1; i < t.pts.length; i++) { acc += dist(t.pts[i - 1].p, t.pts[i].p); cum.push(acc); }
@@ -361,7 +435,8 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 class DeepalMapCard extends HTMLElement {
   setConfig(config) {
     this._config = { entity: "device_tracker.outside_deepal_location", mode: "live", height: null, image_path: "/local/community/ha-deepal-card/",
-      exterior_color: "sunset_orange", interior_color: "orange", ...(config || {}) };
+      exterior_color: "sunset_orange", interior_color: "orange", snap_to_roads: true, routing_url: "https://router.project-osrm.org", ...(config || {}) };
+    this._config.routing_url = String(this._config.routing_url || "").replace(/\/+$/, "");
     const C = window.DeepalCardColours || { EXTERIORS: { sunset_orange: 1 }, INTERIORS: { orange: 1 } };
     if (!C.EXTERIORS[this._config.exterior_color]) this._config.exterior_color = "sunset_orange";
     if (!C.INTERIORS[this._config.interior_color]) this._config.interior_color = "orange";
@@ -381,8 +456,10 @@ class DeepalMapCard extends HTMLElement {
         { name: "mode", selector: { select: { mode: "dropdown", options: [{ value: "live", label: "Live map" }, { value: "trips", label: "Live map with trips and timeline" }] } } },
         { name: "exterior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.EXTERIORS) } } },
         { name: "interior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.INTERIORS) } } },
+        { name: "snap_to_roads", selector: { boolean: {} } },
       ],
-      computeLabel: (f) => ({ entity: "Car location", mode: "Layout", exterior_color: "Exterior colour", interior_color: "Interior colour" }[f.name] || f.name),
+      computeLabel: (f) => ({ entity: "Car location", mode: "Layout", exterior_color: "Exterior colour", interior_color: "Interior colour", snap_to_roads: "Snap trips to roads" }[f.name] || f.name),
+      computeHelper: (f) => (f.name === "snap_to_roads" ? "Sends a trip's coordinates to the routing service when you open it" : undefined),
     };
   }
 
@@ -398,7 +475,8 @@ class DeepalMapCard extends HTMLElement {
   _pos() {
     const st = this._hass.states[this._config.entity];
     if (!st || st.attributes.latitude == null) return null;
-    return { p: [st.attributes.latitude, st.attributes.longitude], t: Date.parse(st.last_updated) || Date.now(), state: st.state, heading: st.attributes.heading };
+    const t = Date.parse(st.last_updated) || Date.now();
+    return { p: [st.attributes.latitude, st.attributes.longitude], t, gt: gpsTime(st.attributes, t), state: st.state, heading: st.attributes.heading };
   }
 
   async _build() {
@@ -420,7 +498,8 @@ class DeepalMapCard extends HTMLElement {
     let L;
     try { L = await loadLeaflet(); } catch (e) { this._$("status").textContent = "Map could not load. Check the internet connection."; return; }
     this._L = L;
-    const pos = this._pos();
+    this._gate = new Gate();
+    let pos = this._pos(); if (pos && !this._gate.push(pos).length) pos = null;
     const map = this._map = L.map(this._$("map"), { zoomControl: false, attributionControl: true, zoomSnap: 0.25 })
       .setView(pos ? pos.p : [54, -2], pos ? 16 : 6);
     this._setLayer(this._layer);
@@ -468,17 +547,20 @@ class DeepalMapCard extends HTMLElement {
   /* live position: glide from the last fix to the new one instead of jumping */
   _onState() {
     if (!this._ready) return;
-    const pos = this._pos(); if (!pos) { this._$("status").textContent = "No location yet"; return; }
+    const pos = this._pos(); if (!pos) { if (!this._cur) this._$("status").textContent = "No location yet"; return; }
+    if (pos.t === this._lastT) return;
+    if (pos.gt !== this._lastGt || !this._cur) { this._lastGt = pos.gt; this._trusted = this._gate.push(pos).length > 0; }
+    if (!this._trusted) { this._lastT = pos.t; return; } // not a believable position: keep the last good one and wait for the next
     const st = this._$("status"); const zone = pos.state === "not_home" ? "Away" : pos.state.replace(/_/g, " ");
     const html = `${zone.charAt(0).toUpperCase() + zone.slice(1)}<small>Updated ${fmtTime(pos.t)}</small>`;
     if (!this._selected && st.dataset.h !== html) { st.dataset.h = html; st.innerHTML = html; }
     if (this._selected) return; // viewing a past trip, leave the marker alone
     if (!this._cur) { this._cur = pos.p; this._marker.setLatLng(pos.p); this._lastT = pos.t; return; }
-    if (pos.t === this._lastT) return;
     const from = this._marker.getLatLng(), a = [from.lat, from.lng], d = dist(a, pos.p);
     const gap = Math.min(Math.max(pos.t - this._lastT, 1500), 60000); this._lastT = pos.t;
     if (d < 4) return;
-    this._rotate(bearing(a, pos.p));
+    this._heading = pos.heading > 0 ? pos.heading : bearing(a, pos.p); // the car reports its own heading while it moves
+    this._rotate(this._heading);
     this._glide(a, pos.p, d > 3000 ? 1200 : gap);
     this._trail.addLatLng(pos.p);
     this._cur = pos.p;
@@ -503,12 +585,14 @@ class DeepalMapCard extends HTMLElement {
         entity_ids: [this._config.entity], minimal_response: false, no_attributes: false, significant_changes_only: false });
     } catch (e) { if (this._$("list")) this._$("list").innerHTML = `<div class="empty">Trip history could not be loaded.</div>`; return; }
     const rows = (res && res[this._config.entity]) || [];
-    const pts = []; let last = null;
+    const pts = [], gate = new Gate(); let last = null;
     for (const r of rows) {
-      const a = r.a || r.attributes || {}; if (a.latitude == null) continue;
-      const t = (r.lu != null ? r.lu * 1000 : Date.parse(r.last_updated)); const p = [a.latitude, a.longitude];
-      if (last && last.p[0] === p[0] && last.p[1] === p[1]) { last.t2 = t; continue; }
-      last = { t, p }; pts.push(last);
+      const a = r.a || r.attributes || {}; if (a.latitude == null || a.longitude == null) continue;
+      const t = (r.lu != null ? r.lu * 1000 : Date.parse(r.last_updated));
+      for (const g of gate.push({ t, gt: gpsTime(a, t), p: [a.latitude, a.longitude] })) {
+        if (last && dist(last.p, g.p) < 25) { last.t2 = g.t; continue; } // still in the same spot
+        last = g; pts.push(last);
+      }
     }
     this._points = pts;
     if (pts.length > 1 && !this._selected) { this._heading = bearing(pts[pts.length - 2].p, pts[pts.length - 1].p); this._rotate(this._heading, true); }
@@ -572,6 +656,25 @@ class DeepalMapCard extends HTMLElement {
     this._$("slider").value = 0; this._scrubTo(0, true);
     this._$("status").innerHTML = `${dayLabel(trip.start)}<small>${miles(trip.dist).toFixed(1)} mi · ${fmtDur(trip.dur)}</small>`;
     this._renderList();
+    this._snap(trip);
+  }
+  /* swap the straight lines for a line that follows the roads; straight lines stay if this fails */
+  async _snap(trip) {
+    if (!this._config.snap_to_roads || !this._config.routing_url || trip.snap !== undefined) { if (trip.snap) this._showSnap(trip); return; }
+    trip.snap = null; // asked once, whatever the answer
+    const s = await snapToRoads(trip.pts, this._config.routing_url);
+    if (!s) return;
+    trip.snap = { line: s.line, cum: s.cum, at: alongPath(s.line, s.cum, trip.pts) };
+    trip.dist = s.len;
+    if (this._selected === trip) this._showSnap(trip);
+    this._renderList();
+  }
+  _showSnap(trip) {
+    const line = trip.snap.line;
+    this._tripLayers[0].setLatLngs(line); this._tripLayers[1].setLatLngs(line);
+    this._tripLayers[3].setLatLng(line[0]); this._tripLayers[4].setLatLng(line[line.length - 1]);
+    this._$("status").innerHTML = `${dayLabel(trip.start)}<small>${miles(trip.dist).toFixed(1)} mi · ${fmtDur(trip.dur)}</small>`;
+    this._scrubTo(this._$("slider").value / 1000, true);
   }
   /* move the car to a fraction (0 to 1) of the selected trip's duration */
   _scrubTo(f, instant) {
@@ -579,11 +682,18 @@ class DeepalMapCard extends HTMLElement {
     const t = trip.start + f * trip.dur, pts = trip.pts;
     let i = 1; while (i < pts.length - 1 && pts[i].t < t) i++;
     const a = pts[i - 1], b = pts[i], seg = b.t - a.t || 1, k = Math.min(Math.max((t - a.t) / seg, 0), 1);
-    const p = lerp(a.p, b.p, k);
+    let p, mph, done; const s = trip.snap;
+    if (s) { // travel along the road line between the two fixes
+      const d = s.at[i - 1] + (s.at[i] - s.at[i - 1]) * k, r = pointAt(s.line, s.cum, d);
+      p = r.p; if (r.brg != null && s.at[i] - s.at[i - 1] > 3) this._rotate(r.brg, instant);
+      mph = miles(s.at[i] - s.at[i - 1]) / (seg / 36e5); done = miles(d);
+    } else {
+      p = lerp(a.p, b.p, k);
+      if (dist(a.p, b.p) > 3) this._rotate(bearing(a.p, b.p), instant);
+      mph = miles(dist(a.p, b.p)) / (seg / 36e5);
+      done = miles(trip.cum[i - 1] + (trip.cum[i] - trip.cum[i - 1]) * k);
+    }
     this._marker.setLatLng(p);
-    if (dist(a.p, b.p) > 3) this._rotate(bearing(a.p, b.p), instant);
-    const mph = miles(dist(a.p, b.p)) / (seg / 36e5);
-    const done = miles(trip.cum[i - 1] + (trip.cum[i] - trip.cum[i - 1]) * k);
     this._$("stime").textContent = fmtTime(t);
     this._$("sinfo").textContent = `${done.toFixed(1)} of ${miles(trip.dist).toFixed(1)} mi · ${Math.round(mph)} mph`;
     this._$("slider").style.setProperty("--p", `${f * 100}%`);

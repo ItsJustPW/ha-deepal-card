@@ -11,11 +11,22 @@ add(now-30*36e5,route[0]);route.forEach((p,i)=>add(now-26*36e5+i*60000,p));     
 [...route].reverse().forEach((p,i)=>add(now-22*36e5+i*60000,p));                          // yesterday back
 route.slice(0,25).forEach((p,i)=>add(now-3*36e5+i*60000,p));                              // today
 let cur=route[24],step=24;
+const iso=(t)=>new Date(t).toISOString().slice(0,19).replace("T"," ");
+// ?real=1: sparse fixes along well known London roads (The Mall, Constitution Hill) with two bad fixes mixed in, to test the filter and road snapping
+if(new URLSearchParams(location.search).get("real")){
+  const way=[[51.50672,-0.12905],[51.50560,-0.13170],[51.50440,-0.13460],[51.50310,-0.13770],[51.50196,-0.14060],[51.50225,-0.14200],[51.50262,-0.14480],[51.50276,-0.14760],[51.50262,-0.15020]];
+  hist.length=0;route.length=0;way.forEach((p)=>route.push(p));
+  const t0=now-2*36e5;add(t0-36e5,way[0]);
+  way.forEach((p,i)=>{const t=t0+i*30000;hist.push({s:"not_home",a:{latitude:p[0],longitude:p[1],gps_time:iso(t)},lu:t/1000});
+    if(i===3||i===4)hist.push({s:"not_home",a:{latitude:p[0],longitude:p[1]+0.6667,gps_time:iso(t+4000)},lu:(t+4000)/1000});});
+  add(t0+way.length*30000+36e5,way[way.length-1]);cur=way[way.length-1];step=way.length-1;
+}
 const q=new URLSearchParams(location.search);
 const c=document.getElementById("c");c.setConfig({mode:q.get("mode")||"trips",image_path:"dist/",exterior_color:q.get("ext")||"sunset_orange",interior_color:q.get("int")||"orange"});
-const push=()=>{c.hass={states:{"device_tracker.outside_deepal_location":{state:"not_home",last_updated:new Date().toISOString(),attributes:{latitude:cur[0],longitude:cur[1]}},"zone.home":{state:"0",attributes:{latitude:route[0][0],longitude:route[0][1],radius:120,friendly_name:"Home"}}},callWS:async()=>({"device_tracker.outside_deepal_location":hist})}};
+const push=()=>{c.hass={states:{"device_tracker.outside_deepal_location":{state:"not_home",last_updated:new Date().toISOString(),attributes:{latitude:cur[0],longitude:cur[1],gps_time:iso(Date.now())}},"zone.home":{state:"0",attributes:{latitude:route[0][0],longitude:route[0][1],radius:120,friendly_name:"Home"}}},callWS:async()=>({"device_tracker.outside_deepal_location":hist})}};
 push();
 if(q.get("move"))setInterval(()=>{step=Math.min(step+1,40);cur=route[step];push()},4000);
+window.bad=()=>{const keep=cur;cur=[cur[0],cur[1]+0.6667];push();cur=keep};window.where=()=>{const m=c._marker.getLatLng();return [m.lat,m.lng]};
 window.pick=(i)=>c.shadowRoot.querySelectorAll(".trip")[i].click();
 window.scrub=(v)=>{const s=c.shadowRoot.getElementById("slider");s.value=v;s.dispatchEvent(new Event("input"))};
 </script>
