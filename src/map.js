@@ -312,7 +312,7 @@ class DeepalMapCard extends HTMLElement {
       L.polyline(line, { color: "#F4601E", weight: 5, opacity: 1, lineCap: "round" }),
       this._done = L.polyline([], { color: "#7a2a08", weight: 5, opacity: 0.0 }), dot(line[0], "#3ddc84"), dot(line[line.length - 1], "#ff3b30")];
     this._tripLayers.forEach((l) => l.addTo(this._map));
-    this._map.flyToBounds(L.latLngBounds(line), { padding: [36, 36], duration: 0.9 });
+    this._map.flyToBounds(L.latLngBounds(line), { paddingTopLeft: [40, 60], paddingBottomRight: [40, 64], duration: 0.9 });
     this._$("slider").value = 0; this._scrubTo(0, true);
     this._$("status").innerHTML = `${dayLabel(trip.start)}<small>${miles(trip.dist).toFixed(1)} mi · ${fmtDur(trip.dur)}</small>`;
     this._renderList();

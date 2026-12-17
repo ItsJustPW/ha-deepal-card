@@ -1,8 +1,8 @@
 /* Deepal S07 hero card for Home Assistant. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.1.2";
+const VERSION = "0.2.0";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const DEFAULTS = {
-  image_path: "/hacsfiles/ha-deepal-card/",
+  image_path: "/local/community/ha-deepal-card/",
   charger: "sensor.ohme_home_pro_status",
   power: "sensor.ohme_home_pro_power",
   lock: "lock.outside_deepal_doors",
@@ -530,7 +530,7 @@ class DeepalMapCard extends HTMLElement {
       L.polyline(line, { color: "#F4601E", weight: 5, opacity: 1, lineCap: "round" }),
       this._done = L.polyline([], { color: "#7a2a08", weight: 5, opacity: 0.0 }), dot(line[0], "#3ddc84"), dot(line[line.length - 1], "#ff3b30")];
     this._tripLayers.forEach((l) => l.addTo(this._map));
-    this._map.flyToBounds(L.latLngBounds(line), { padding: [36, 36], duration: 0.9 });
+    this._map.flyToBounds(L.latLngBounds(line), { paddingTopLeft: [40, 60], paddingBottomRight: [40, 64], duration: 0.9 });
     this._$("slider").value = 0; this._scrubTo(0, true);
     this._$("status").innerHTML = `${dayLabel(trip.start)}<small>${miles(trip.dist).toFixed(1)} mi · ${fmtDur(trip.dur)}</small>`;
     this._renderList();

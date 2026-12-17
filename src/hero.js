@@ -1,8 +1,8 @@
 /* Deepal S07 hero card for Home Assistant. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.1.2";
+const VERSION = "0.2.0";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const DEFAULTS = {
-  image_path: "/hacsfiles/ha-deepal-card/",
+  image_path: "/local/community/ha-deepal-card/",
   charger: "sensor.ohme_home_pro_status",
   power: "sensor.ohme_home_pro_power",
   lock: "lock.outside_deepal_doors",
