@@ -1,5 +1,6 @@
 /* Deepal S07 hero card for Home Assistant. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
+const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const DEFAULTS = {
   image_path: "/hacsfiles/ha-deepal-card/",
   charger: "sensor.ohme_home_pro_status",
@@ -50,13 +51,13 @@ svg .fx.on{opacity:1}
 .handle{transform-box:fill-box;transform-origin:center;animation:hp 1.6s ease-out infinite}
 @keyframes hp{0%{transform:scale(.5);opacity:.9}100%{transform:scale(1.8);opacity:0}}
 .t{position:absolute;transform:translate(-50%,-50%);color:#fff;white-space:nowrap;font-weight:700;
-  font-size:clamp(10px,3.1cqw,16px);text-shadow:0 1px 6px rgba(0,0,0,.95);cursor:pointer}
+  font-size:clamp(10px,2.9cqw,15px);text-shadow:0 1px 6px rgba(0,0,0,.95);cursor:pointer}
 .t.dim{color:rgba(255,255,255,.8);font-weight:600}
-.t.big{font-size:clamp(22px,7.4cqw,44px);font-weight:800;letter-spacing:-.03em}
+.t.big{font-size:clamp(20px,6.8cqw,40px);font-weight:800;letter-spacing:-.03em}
 .t.or{color:#FFB37A}
 .t.left{transform:translate(0,-50%)}
 .t[hidden]{display:none}
-.icons{position:absolute;top:5%;left:50%;transform:translateX(-50%);display:flex;gap:clamp(6px,2cqw,12px)}
+.icons{position:absolute;top:5%;right:3.5%;display:flex;flex-direction:row-reverse;gap:clamp(5px,1.8cqw,10px)}
 .ic{display:none;align-items:center;justify-content:center;width:clamp(26px,7.6cqw,38px);height:clamp(26px,7.6cqw,38px);
   border-radius:50%;background:rgba(14,15,18,.6);border:1px solid rgba(255,255,255,.18);color:rgba(255,255,255,.9);
   --mdc-icon-size:clamp(15px,4.4cqw,22px);cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
@@ -122,7 +123,7 @@ class DeepalHeroCard extends HTMLElement {
       <div class="t dim left" data-e="outside_temp" style="left:4.8%;top:47%"></div>
       <div class="t" data-e="tyre_front" style="left:28.3%;top:94%"></div>
       <div class="t" data-e="tyre_rear" style="left:71.4%;top:94%"></div>
-      <div class="t or" data-e="power" style="left:91.4%;top:31%" hidden></div>
+      <div class="t or" data-e="power" style="left:87%;top:87%" hidden></div>
       <div class="icons">
         <div class="ic show" data-e="lock" data-i="lock"><ha-icon icon="mdi:lock"></ha-icon></div>
         <div class="ic" data-e="climate" data-i="climate"><ha-icon icon="mdi:fan"></ha-icon></div>
@@ -131,6 +132,9 @@ class DeepalHeroCard extends HTMLElement {
         <div class="ic" data-e="lights" data-i="lights"><ha-icon icon="mdi:car-light-dimmed"></ha-icon></div>
         <div class="ic" data-e="boot" data-i="boot"><ha-icon icon="mdi:car-back"></ha-icon></div>
       </div></div></ha-card>`;
+    root.querySelectorAll("img").forEach((im) => im.addEventListener("error", () => {
+      if (!im.dataset.fb) { im.dataset.fb = "1"; im.src = `${CDN}${im.dataset.img}.webp`; }
+    }));
     root.querySelectorAll("[data-e]").forEach((el) => el.addEventListener("click", () => {
       const id = c[el.dataset.e];
       if (id) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
