@@ -500,6 +500,7 @@ class DeepalMapCard extends HTMLElement {
     this._L = L;
     this._gate = new Gate();
     let pos = this._pos(); if (pos && !this._gate.push(pos).length) pos = null;
+    if (pos) this._lastGt = pos.gt;
     const map = this._map = L.map(this._$("map"), { zoomControl: false, attributionControl: true, zoomSnap: 0.25 })
       .setView(pos ? pos.p : [54, -2], pos ? 16 : 6);
     this._setLayer(this._layer);
@@ -548,14 +549,14 @@ class DeepalMapCard extends HTMLElement {
   _onState() {
     if (!this._ready) return;
     const pos = this._pos(); if (!pos) { if (!this._cur) this._$("status").textContent = "No location yet"; return; }
-    if (pos.t === this._lastT) return;
-    if (pos.gt !== this._lastGt || !this._cur) { this._lastGt = pos.gt; this._trusted = this._gate.push(pos).length > 0; }
-    if (!this._trusted) { this._lastT = pos.t; return; } // not a believable position: keep the last good one and wait for the next
+    if (pos.t !== this._lastT && (pos.gt !== this._lastGt || !this._cur)) { this._lastGt = pos.gt; this._trusted = this._gate.push(pos).length > 0; }
+    if (this._trusted === false) { this._lastT = pos.t; return; } // not a believable position: keep the last good one and wait for the next
     const st = this._$("status"); const zone = pos.state === "not_home" ? "Away" : pos.state.replace(/_/g, " ");
     const html = `${zone.charAt(0).toUpperCase() + zone.slice(1)}<small>Updated ${fmtTime(pos.t)}</small>`;
     if (!this._selected && st.dataset.h !== html) { st.dataset.h = html; st.innerHTML = html; }
     if (this._selected) return; // viewing a past trip, leave the marker alone
     if (!this._cur) { this._cur = pos.p; this._marker.setLatLng(pos.p); this._lastT = pos.t; return; }
+    if (pos.t === this._lastT) return;
     const from = this._marker.getLatLng(), a = [from.lat, from.lng], d = dist(a, pos.p);
     const gap = Math.min(Math.max(pos.t - this._lastT, 1500), 60000); this._lastT = pos.t;
     if (d < 4) return;

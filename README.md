@@ -23,6 +23,8 @@ I built this because I wanted my Changan Deepal S07 to look as good in Home Assi
 - The car glides between position updates and turns to face its direction of travel
 - A list of trips by day, week or month, with time, distance and average speed
 - Pick a trip and drag the timeline to move the car along the route, or press play
+- Trip lines are snapped to the roads, so they follow the route you drove instead of cutting corners
+- Bad GPS fixes are ignored: if a position would need an impossible speed to reach, the card keeps the last good one and waits for the next
 - It stores nothing itself. History comes from Home Assistant, and it never looks back more than 31 days
 
 ## Colours
@@ -65,7 +67,16 @@ mode: trips            # or "live" for the compact map only
 entity: device_tracker.outside_deepal_location
 exterior_color: sunset_orange
 interior_color: orange
+snap_to_roads: true    # set to false to keep trips on your own system
 ```
+
+### Road snapping and privacy
+
+When you open a trip, the card sends that trip's coordinates to the public [OSRM](https://project-osrm.org) routing server, which returns the line along the roads. Nothing is sent until you open a trip, and nothing else about you or your car is included. If you would rather not share that, set `snap_to_roads: false` and trips are drawn as straight lines between fixes. You can also point `routing_url` at your own OSRM server.
+
+### Smoother live tracking
+
+The Deepal integration updates once a minute. For smoother movement while driving, add an automation that presses the integration's "Refresh vehicle data" button every 10 seconds while the car is switched on and unplugged. This is an unofficial use of the car's cloud service, so keep the interval sensible.
 
 ### Entities
 
@@ -93,7 +104,7 @@ The charger sensor is expected to report `unplugged`, `plugged_in` or `charging`
 ## Good to know
 
 - Trip history depends on how long your Home Assistant recorder keeps data. The default is 10 days.
-- The map loads its tiles from OpenStreetMap and Esri, and the map library from jsDelivr, so it needs an internet connection.
+- The map loads its tiles from OpenStreetMap and Esri, and the map library from jsDelivr, so it needs an internet connection. Road data for snapping is © OpenStreetMap contributors.
 - The car images were generated with AI for this project. They are illustrations, not official photography.
 
 ## Credit and licence
