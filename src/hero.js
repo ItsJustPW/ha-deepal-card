@@ -37,7 +37,7 @@ const CABLE = "M1462 428 C1462 520 1470 580 1445 630 C1435 665 1490 680 1470 702
 
 const STYLE = `
 :host{display:block}
-ha-card{position:relative;overflow:hidden;border-radius:26px;border:1px solid rgba(255,255,255,.08);
+ha-card{display:block;position:relative;overflow:hidden;border-radius:26px;border:1px solid rgba(255,255,255,.08);
   box-shadow:0 18px 44px rgba(0,0,0,.45);background:#17181c;container-type:inline-size;animation:in .7s ease-out both}
 @keyframes in{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
 .stage{position:relative;width:100%;aspect-ratio:16/9}

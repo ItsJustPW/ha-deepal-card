@@ -157,7 +157,7 @@ function findTrips(points) {
 
 const STYLE = `
 :host{display:block}
-ha-card{overflow:hidden;border-radius:22px;border:1px solid rgba(255,255,255,.08);background:#17181c;color:#fff;
+ha-card{display:block;overflow:hidden;border-radius:22px;border:1px solid rgba(255,255,255,.08);background:#17181c;color:#fff;
   font-family:var(--paper-font-body1_-_font-family,system-ui,sans-serif);container-type:inline-size}
 .mapwrap{position:relative}
 #map{width:100%;background:#101114;z-index:0}
