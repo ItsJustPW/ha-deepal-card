@@ -1,5 +1,5 @@
 /* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). MIT licence. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.4.2";
+const VERSION = "0.4.3";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
 const INTERIORS = { orange: "Orange", black: "Black", white: "White" };
@@ -25,7 +25,8 @@ const DEFAULTS = {
   tyre_rear: "sensor.deepal_tyre_rear_left",
 };
 const IMAGES = ["side", "side_plugged", "side_unlocked", "side_plugged_unlocked", "side_boot_half", "side_boot",
-  "side_plugged_boot_half", "side_plugged_boot"];
+  "side_plugged_boot_half", "side_plugged_boot", "side_unlocked_boot_half", "side_unlocked_boot",
+  "side_plugged_unlocked_boot_half", "side_plugged_unlocked_boot"];
 const CABLE = "M1462 428 C1462 520 1470 580 1445 630 C1435 665 1490 680 1470 702 C1400 722 1290 720 1245 695 C1205 650 1200 540 1178 472";
 
 const STYLE = `
@@ -194,11 +195,11 @@ class DeepalHeroCard extends HTMLElement {
       this._bootStage = 1;
       this._bootTimer = setTimeout(() => { this._bootTimer = null; this._bootStage = this._s("boot") === "on" ? 2 : 0; this._update(); }, 650);
     }
-    const p = plugged ? "side_plugged" : "side";
+    const p = (plugged ? "side_plugged" : "side") + (unlocked ? "_unlocked" : ""); // handles stay out while the boot moves
     let img;
     if (this._bootStage === 2) img = p + "_boot";
     else if (this._bootStage === 1) img = p + "_boot_half";
-    else img = unlocked ? p + "_unlocked" : p;
+    else img = p;
     root.querySelectorAll("img").forEach((el) => el.classList.toggle("on", el.dataset.img === img));
 
     const fx = { lights, heat: climateOn, charge: charging };
