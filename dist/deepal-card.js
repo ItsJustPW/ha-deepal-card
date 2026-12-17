@@ -1,5 +1,5 @@
 /* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). MIT licence. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
 const INTERIORS = { orange: "Orange", black: "Black", white: "White" };
@@ -241,11 +241,25 @@ console.info(`%c DEEPAL-CARD %c ${VERSION} `, "background:#F4601E;color:#fff", "
 const LEAFLET = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/";
 const IMG_CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const MAX_DAYS = 31;
-const LAYERS = {
-  street: { name: "Street", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { maxZoom: 19, attribution: "© OpenStreetMap" } },
-  dark: { name: "Dark", url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { maxZoom: 19, attribution: "© OpenStreetMap", className: "darktiles" } },
-  satellite: { name: "Satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", opts: { maxZoom: 19, attribution: "© Esri" } },
-};
+/* OpenStreetMap's tile policy needs the exact address below, a Referer and visible attribution.
+   Home Assistant stops browsers sending a Referer to other sites, so each tile request asks for the site origin to be sent. */
+const REF = "strict-origin-when-cross-origin";
+const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const tileUrl = (u) => (typeof u === "string" && /^https:\/\//.test(u.trim()) && ["{z}", "{x}", "{y}"].every((k) => u.includes(k)) ? u.trim() : null);
+/* Street and Dark come from OpenStreetMap unless the card is given its own map addresses. */
+function buildLayers(cfg) {
+  const street = tileUrl(cfg.tile_url), dark = tileUrl(cfg.tile_url_dark);
+  const attr = street || dark ? esc(cfg.tile_attribution || "") : OSM_ATTR;
+  const base = { maxZoom: 19, referrerPolicy: REF };
+  return {
+    street: { name: "Street", url: street || OSM_URL, opts: { ...base, attribution: street ? attr : OSM_ATTR } },
+    dark: dark ? { name: "Dark", url: dark, opts: { ...base, attribution: attr } }
+      : { name: "Dark", url: street || OSM_URL, opts: { ...base, attribution: street ? attr : OSM_ATTR, className: "darktiles" } },
+    satellite: { name: "Satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", opts: { maxZoom: 19, attribution: "© Esri" } },
+  };
+}
 let leafletPromise;
 const loadLeaflet = () => leafletPromise || (leafletPromise = new Promise((res, rej) => {
   if (window.L && window.L.map) return res(window.L);
@@ -384,7 +398,7 @@ ha-card{overflow:hidden;border-radius:22px;border:1px solid rgba(255,255,255,.08
 #map{width:100%;background:#101114;z-index:0}
 .leaflet-container{font:inherit;background:#101114}
 .darktiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.6)}
-.leaflet-control-attribution{background:rgba(0,0,0,.45)!important;color:rgba(255,255,255,.6)!important;font-size:9px!important}
+.leaflet-control-attribution{background:rgba(0,0,0,.45)!important;color:rgba(255,255,255,.6)!important;font-size:10px!important}
 .leaflet-control-attribution a{color:inherit!important}
 .car{transition:transform .8s ease;transform-origin:50% 50%;width:100%;height:100%;display:block;
   filter:drop-shadow(0 3px 5px rgba(0,0,0,.6))}
@@ -443,7 +457,8 @@ class DeepalMapCard extends HTMLElement {
     this._markerFile = `car_top_${this._config.exterior_color}_${this._config.interior_color}.png`;
     this._layer = "dark"; this._follow = true; this._range = "week";
     try { this._layer = localStorage.getItem("deepal-map-layer") || "dark"; } catch (e) { /* storage can be unavailable */ }
-    if (!LAYERS[this._layer]) this._layer = "dark";
+    this._layers = buildLayers(this._config);
+    if (!this._layers[this._layer]) this._layer = "dark";
   }
   getCardSize() { return this._config.mode === "trips" ? 10 : 5; }
   getGridOptions() { return { columns: "full", rows: "auto" }; }
@@ -457,9 +472,15 @@ class DeepalMapCard extends HTMLElement {
         { name: "exterior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.EXTERIORS) } } },
         { name: "interior_color", selector: { select: { mode: "dropdown", options: C.colourOptions(C.INTERIORS) } } },
         { name: "snap_to_roads", selector: { boolean: {} } },
+        { name: "tile_url", selector: { text: {} } },
+        { name: "tile_url_dark", selector: { text: {} } },
+        { name: "tile_attribution", selector: { text: {} } },
       ],
-      computeLabel: (f) => ({ entity: "Car location", mode: "Layout", exterior_color: "Exterior colour", interior_color: "Interior colour", snap_to_roads: "Snap trips to roads" }[f.name] || f.name),
-      computeHelper: (f) => (f.name === "snap_to_roads" ? "Sends a trip's coordinates to the routing service when you open it" : undefined),
+      computeLabel: (f) => ({ entity: "Car location", mode: "Layout", exterior_color: "Exterior colour", interior_color: "Interior colour", snap_to_roads: "Snap trips to roads",
+        tile_url: "Custom street map address (optional)", tile_url_dark: "Custom dark map address (optional)", tile_attribution: "Custom map credit" }[f.name] || f.name),
+      computeHelper: (f) => ({ snap_to_roads: "Sends a trip's coordinates to the routing service when you open it",
+        tile_url: "Leave empty to use OpenStreetMap. Must start with https:// and contain {z}, {x} and {y}",
+        tile_attribution: "The credit your map provider asks you to show" }[f.name]),
     };
   }
 
@@ -485,7 +506,7 @@ class DeepalMapCard extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<link rel="stylesheet" href="${LEAFLET}leaflet.css"><style>${STYLE}</style><ha-card>
       <div class="mapwrap"><div id="map" style="height:${h}"></div>
-        <div class="ctl tl"><div class="pill" id="layers">${Object.entries(LAYERS).map(([k, v]) => `<button data-l="${k}">${v.name}</button>`).join("")}</div></div>
+        <div class="ctl tl"><div class="pill" id="layers">${Object.entries(this._layers).map(([k, v]) => `<button data-l="${k}">${v.name}</button>`).join("")}</div></div>
         <div class="ctl tr"><button class="round on" id="follow" title="Follow the car"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button></div>
         <div class="status" id="status"></div></div>
       ${trips ? `<div class="scrub" id="scrub"><div class="row"><button class="play" id="play"><ha-icon icon="mdi:play"></ha-icon></button>
@@ -529,7 +550,7 @@ class DeepalMapCard extends HTMLElement {
   _setLayer(k) {
     const L = this._L; this._layer = k;
     if (this._tiles) this._map.removeLayer(this._tiles);
-    this._tiles = L.tileLayer(LAYERS[k].url, LAYERS[k].opts).addTo(this._map);
+    this._tiles = L.tileLayer(this._layers[k].url, this._layers[k].opts).addTo(this._map);
     this.shadowRoot.querySelectorAll("#layers button").forEach((b) => b.classList.toggle("on", b.dataset.l === k));
     try { localStorage.setItem("deepal-map-layer", k); } catch (e) { /* ignore */ }
   }

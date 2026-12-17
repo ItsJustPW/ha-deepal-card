@@ -70,6 +70,21 @@ interior_color: orange
 snap_to_roads: true    # set to false to keep trips on your own system
 ```
 
+### Maps
+
+Street and Dark use OpenStreetMap's free tiles, and Satellite uses Esri. No account is needed. OpenStreetMap asks every site to identify itself, so the card sends your Home Assistant address (the site name only, never the page) with each map tile request.
+
+To use another map provider, such as one you have an API key for, add its tile addresses:
+
+```yaml
+type: custom:deepal-map-card
+tile_url: https://example.com/street/{z}/{x}/{y}.png?key=YOUR_KEY
+tile_url_dark: https://example.com/dark/{z}/{x}/{y}.png?key=YOUR_KEY   # optional
+tile_attribution: © Example Maps © OpenStreetMap contributors
+```
+
+Without `tile_url_dark`, the Dark map is a darkened version of the street map.
+
 ### Road snapping and privacy
 
 When you open a trip, the card sends that trip's coordinates to the public [OSRM](https://project-osrm.org) routing server, which returns the line along the roads. Nothing is sent until you open a trip, and nothing else about you or your car is included. If you would rather not share that, set `snap_to_roads: false` and trips are drawn as straight lines between fixes. You can also point `routing_url` at your own OSRM server.

@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><meta name="referrer" content="same-origin"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deepal map demo</title>
+<style>body{margin:0;background:#0f1012;font-family:system-ui;color:#fff;padding:10px}ha-card{display:block}ha-icon{display:inline-block;width:.9em;height:.9em;border-radius:3px;background:currentColor;font-size:var(--mdc-icon-size,18px)}#wrap{max-width:390px;margin:auto}</style>
+<div id="wrap"><p style="font-size:12px;margin:0 0 6px">Control tile, requested the way the old card did:</p><img src="https://a.tile.openstreetmap.org/15/16371/10895.png" width="128" height="128" style="display:block;margin-bottom:8px"><deepal-map-card id="c"></deepal-map-card></div>
+<script src="dist/deepal-card.js"></script>
+<script>
+// synthetic route around a fictional town, not real location data
+const base=[51.5,-0.12];const route=[];for(let i=0;i<=40;i++){route.push([base[0]+0.0009*i+0.002*Math.sin(i/5),base[1]+0.0016*i+0.003*Math.cos(i/7)-0.003])}
+const now=Date.now();const hist=[];const add=(t,p)=>hist.push({s:"not_home",a:{latitude:p[0],longitude:p[1]},lu:t/1000});
+add(now-30*36e5,route[0]);route.forEach((p,i)=>add(now-26*36e5+i*60000,p));            // yesterday out
+[...route].reverse().forEach((p,i)=>add(now-22*36e5+i*60000,p));                          // yesterday back
+route.slice(0,25).forEach((p,i)=>add(now-3*36e5+i*60000,p));                              // today
+let cur=route[24],step=24;
+const iso=(t)=>new Date(t).toISOString().slice(0,19).replace("T"," ");
+// ?real=1: sparse fixes along well known London roads (The Mall, Constitution Hill) with two bad fixes mixed in, to test the filter and road snapping
+if(new URLSearchParams(location.search).get("real")){
+  const way=[[51.50672,-0.12905],[51.50560,-0.13170],[51.50440,-0.13460],[51.50310,-0.13770],[51.50196,-0.14060],[51.50225,-0.14200],[51.50262,-0.14480],[51.50276,-0.14760],[51.50262,-0.15020]];
+  hist.length=0;route.length=0;way.forEach((p)=>route.push(p));
+  const t0=now-2*36e5;add(t0-36e5,way[0]);
+  way.forEach((p,i)=>{const t=t0+i*30000;hist.push({s:"not_home",a:{latitude:p[0],longitude:p[1],gps_time:iso(t)},lu:t/1000});
+    if(i===3||i===4)hist.push({s:"not_home",a:{latitude:p[0],longitude:p[1]+0.6667,gps_time:iso(t+4000)},lu:(t+4000)/1000});});
+  add(t0+way.length*30000+36e5,way[way.length-1]);cur=way[way.length-1];step=way.length-1;
+}
+const q=new URLSearchParams(location.search);
+const c=document.getElementById("c");try{localStorage.setItem("deepal-map-layer",q.get("layer")||"street")}catch(e){}
+c.setConfig({tile_url:q.get("tiles")||undefined,tile_attribution:q.get("credit")||undefined,mode:q.get("mode")||"trips",image_path:"dist/",exterior_color:q.get("ext")||"sunset_orange",interior_color:q.get("int")||"orange"});
+const push=()=>{c.hass={states:{"device_tracker.outside_deepal_location":{state:"not_home",last_updated:new Date().toISOString(),attributes:{latitude:cur[0],longitude:cur[1],gps_time:iso(Date.now())}},"zone.home":{state:"0",attributes:{latitude:route[0][0],longitude:route[0][1],radius:120,friendly_name:"Home"}}},callWS:async()=>({"device_tracker.outside_deepal_location":hist})}};
+push();
+if(q.get("move"))setInterval(()=>{step=Math.min(step+1,40);cur=route[step];push()},4000);
+if(q.get("move")==="bad")setInterval(()=>{const keep=cur;cur=[cur[0],cur[1]+0.6667];push();cur=keep},4000); // a wrong fix after every good one
+window.bad=()=>{const keep=cur;cur=[cur[0],cur[1]+0.6667];push();cur=keep};window.where=()=>{const m=c._marker.getLatLng();return [m.lat,m.lng]};
+window.pick=(i)=>c.shadowRoot.querySelectorAll(".trip")[i].click();
+window.scrub=(v)=>{const s=c.shadowRoot.getElementById("slider");s.value=v;s.dispatchEvent(new Event("input"))};
+</script>
