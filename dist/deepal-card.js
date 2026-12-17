@@ -1,5 +1,5 @@
 /* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). MIT licence. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.4.3";
+const VERSION = "0.5.0";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
 const INTERIORS = { orange: "Orange", black: "Black", white: "White" };
@@ -19,6 +19,12 @@ const DEFAULTS = {
   outside_temp: "",
   climate: "climate.outside_deepal_cabin_climate",
   wheel_heat: "switch.outside_deepal_steering_wheel_heating",
+  seat_driver: "number.outside_deepal_driver_seat_heating",
+  seat_driver_state: "binary_sensor.outside_deepal_driver_seat_heater_on",
+  seat_passenger: "number.outside_deepal_front_passenger_seat_heating",
+  seat_passenger_state: "binary_sensor.outside_deepal_front_passenger_seat_heater_on",
+  seat_level: 2,
+  confirm_unlock: false,
   defrost: "binary_sensor.outside_deepal_defrost_on",
   lights: "binary_sensor.outside_deepal_position_lamp_on",
   tyre_front: "sensor.deepal_tyre_front_left",
@@ -55,21 +61,45 @@ svg .fx.on{opacity:1}
 @keyframes wave{0%{transform:translateY(14px);opacity:0}40%{opacity:.85}100%{transform:translateY(-26px);opacity:0}}
 .warm{animation:warm 3s ease-in-out infinite}
 @keyframes warm{0%,100%{opacity:.2}50%{opacity:.5}}
+.stage{--big:clamp(20px,6.8cqw,40px);--txt:clamp(10px,2.9cqw,15px);--ico:clamp(26px,7.6cqw,38px)}
 .t{position:absolute;transform:translate(-50%,-50%);color:#fff;white-space:nowrap;font-weight:700;
-  font-size:clamp(10px,2.9cqw,15px);text-shadow:0 1px 6px rgba(0,0,0,.95);cursor:pointer}
-.t.dim{color:rgba(255,255,255,.8);font-weight:600}
-.t.big{font-size:clamp(20px,6.8cqw,40px);font-weight:800;letter-spacing:-.03em}
+  font-size:var(--txt);text-shadow:0 1px 6px rgba(0,0,0,.95);cursor:pointer}
 .t.or{color:#FFB37A}
-.t.left{transform:translate(0,-50%)}
-.t[hidden]{display:none}
-.icons{position:absolute;top:5%;right:3.5%;display:flex;flex-direction:row-reverse;gap:clamp(5px,1.8cqw,10px)}
-.ic{display:none;align-items:center;justify-content:center;width:clamp(26px,7.6cqw,38px);height:clamp(26px,7.6cqw,38px);
+.t[hidden],.st[hidden]{display:none}
+/* the stats column and the icon row start on the same line, and the icons centre on the charge figure */
+.stats{position:absolute;left:4.5%;top:5%;display:flex;flex-direction:column;align-items:flex-start;gap:calc(var(--txt)*.5);text-shadow:0 1px 6px rgba(0,0,0,.95)}
+.st{display:flex;align-items:baseline;gap:.35em;font-size:var(--txt);font-weight:600;color:rgba(255,255,255,.8);white-space:nowrap;cursor:pointer}
+.st .v{color:#fff;font-weight:700}
+.st.big{margin-bottom:calc(var(--txt)*.3)}
+.st.big .v{font-size:var(--big);font-weight:800;letter-spacing:-.03em;line-height:1}
+.st.big .lb{display:none}
+.st.rev .lb{order:2;text-transform:lowercase}
+.icons{position:absolute;top:5%;right:3.5%;height:var(--big);display:flex;flex-direction:row-reverse;align-items:center;gap:calc(var(--ico)*.2)}
+.ic{position:relative;display:none;align-items:center;justify-content:center;width:var(--ico);height:var(--ico);flex:none;
   border-radius:50%;background:rgba(14,15,18,.6);border:1px solid rgba(255,255,255,.18);color:rgba(255,255,255,.9);
-  --mdc-icon-size:clamp(15px,4.4cqw,22px);cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  --mdc-icon-size:calc(var(--ico)*.58);cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  transition:color .3s,border-color .3s,transform .15s;-webkit-tap-highlight-color:transparent}
 .ic.show{display:flex;animation:pop .35s ease-out both}
+.ic.ctl{color:rgba(255,255,255,.5)}
+.ic.ctl:active{transform:scale(.9)}
 .ic.hot{color:#FFB37A;border-color:rgba(244,96,30,.85);animation:pop .35s ease-out both,hot 2.4s ease-in-out .35s infinite}
+.ic.busy{pointer-events:none;animation:busy .9s ease-in-out infinite}
+.ic.err{animation:shake .45s ease-in-out}
+.ic[data-b]::after{content:attr(data-b);position:absolute;right:-8%;bottom:-8%;width:1.45em;height:1.45em;border-radius:50%;display:grid;place-items:center;
+  font-size:calc(var(--ico)*.27);font-weight:800;line-height:1;color:#fff;background:#17181c;border:1px solid rgba(255,255,255,.3)}
 @keyframes pop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
 @keyframes hot{0%,100%{box-shadow:0 0 0 0 rgba(244,96,30,.5)}50%{box-shadow:0 0 0 7px rgba(244,96,30,0)}}
+@keyframes busy{0%,100%{opacity:1}50%{opacity:.3}}
+@keyframes shake{0%,100%{transform:none}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+/* wide cards (desktop and tablets): larger type, and each figure gets its label underneath */
+@container (min-width:700px){
+.stage{--big:clamp(44px,4.6cqw,104px);--txt:clamp(15px,1.5cqw,32px);--ico:clamp(40px,3.2cqw,70px)}
+.stats{gap:calc(var(--txt)*1.05)}
+.st{flex-direction:column;align-items:flex-start;gap:.2em}
+.st .v{font-size:calc(var(--txt)*1.4);line-height:1.05}
+.st .lb,.st.big .lb,.st.rev .lb{display:block;order:2;font-size:calc(var(--txt)*.64);font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:rgba(255,255,255,.62)}
+.st.big{margin-bottom:0}
+}
 `;
 
 const SVG = `
@@ -121,8 +151,11 @@ class DeepalHeroCard extends HTMLElement {
         { name: "exterior_color", selector: { select: { mode: "dropdown", options: colourOptions(EXTERIORS) } } },
         { name: "interior_color", selector: { select: { mode: "dropdown", options: colourOptions(INTERIORS) } } },
         { name: "outside_temp", selector: { entity: { domain: "sensor", device_class: "temperature" } } },
+        { name: "seat_level", selector: { number: { min: 1, max: 3, step: 1, mode: "slider" } } },
+        { name: "confirm_unlock", selector: { boolean: {} } },
       ],
-      computeLabel: (f) => ({ exterior_color: "Exterior colour", interior_color: "Interior colour", outside_temp: "Outside temperature sensor" }[f.name] || f.name),
+      computeLabel: (f) => ({ exterior_color: "Exterior colour", interior_color: "Interior colour", outside_temp: "Outside temperature sensor",
+        seat_level: "Seat heating level when tapped on", confirm_unlock: "Ask before unlocking" }[f.name] || f.name),
       computeHelper: (f) => (f.name === "interior_color" ? "Shown through the glass roof on the map marker. The side view has tinted windows, so it looks the same there." : undefined),
     };
   }
@@ -132,17 +165,21 @@ class DeepalHeroCard extends HTMLElement {
     const root = this.shadowRoot || this.attachShadow({ mode: "open" });
     const imgs = IMAGES.map((n) => `<img data-img="${n}" src="${c.image_path}${this._prefix}${n}.webp" alt="" decoding="async">`).join("");
     root.innerHTML = `<style>${STYLE}</style><ha-card><div class="stage">${imgs}${SVG}
-      <div class="t big left" data-e="battery" style="left:4.5%;top:13%"></div>
-      <div class="t dim left" data-e="range" style="left:4.8%;top:27%"></div>
-      <div class="t dim left" data-e="inside_temp" style="left:4.8%;top:38%"></div>
-      <div class="t dim left" data-e="outside_temp" style="left:4.8%;top:47%"></div>
+      <div class="stats">
+        <div class="st big" data-e="battery"><span class="lb">Current charge</span><span class="v"></span></div>
+        <div class="st rev" data-e="range"><span class="lb">Range</span><span class="v"></span></div>
+        <div class="st" data-e="inside_temp"><span class="lb">Inside</span><span class="v"></span></div>
+        <div class="st" data-e="outside_temp"><span class="lb">Outside</span><span class="v"></span></div>
+      </div>
       <div class="t" data-e="tyre_front" style="left:28.3%;top:94%"></div>
       <div class="t" data-e="tyre_rear" style="left:71.4%;top:94%"></div>
       <div class="t or" data-e="power" style="left:87%;top:87%" hidden></div>
       <div class="icons">
-        <div class="ic show" data-e="lock" data-i="lock"><ha-icon icon="mdi:lock"></ha-icon></div>
-        <div class="ic" data-e="climate" data-i="climate"><ha-icon icon="mdi:fan"></ha-icon></div>
-        <div class="ic" data-e="wheel_heat" data-i="wheel"><ha-icon icon="mdi:steering"></ha-icon></div>
+        <div class="ic ctl show" data-e="lock" data-i="lock" data-act="1" title="Lock or unlock"><ha-icon icon="mdi:lock"></ha-icon></div>
+        <div class="ic ctl" data-e="climate" data-i="climate" data-act="1" title="Cabin climate"><ha-icon icon="mdi:fan"></ha-icon></div>
+        <div class="ic ctl" data-e="wheel_heat" data-i="wheel" data-act="1" title="Steering wheel heating"><ha-icon icon="mdi:steering"></ha-icon></div>
+        <div class="ic ctl" data-e="seat_driver" data-i="seat_driver" data-act="1" data-b="D" title="Driver seat heating"><ha-icon icon="mdi:car-seat-heater"></ha-icon></div>
+        <div class="ic ctl" data-e="seat_passenger" data-i="seat_passenger" data-act="1" data-b="P" title="Passenger seat heating"><ha-icon icon="mdi:car-seat-heater"></ha-icon></div>
         <div class="ic" data-e="defrost" data-i="defrost"><ha-icon icon="mdi:car-defrost-front"></ha-icon></div>
         <div class="ic" data-e="lights" data-i="lights"><ha-icon icon="mdi:car-light-dimmed"></ha-icon></div>
         <div class="ic" data-e="boot" data-i="boot"><ha-icon icon="mdi:car-back"></ha-icon></div>
@@ -150,10 +187,12 @@ class DeepalHeroCard extends HTMLElement {
     root.querySelectorAll("img").forEach((im) => im.addEventListener("error", () => {
       if (!im.dataset.fb) { im.dataset.fb = "1"; im.src = `${CDN}${this._prefix}${im.dataset.img}.webp`; }
     }));
-    root.querySelectorAll("[data-e]").forEach((el) => el.addEventListener("click", () => {
-      const id = c[el.dataset.e];
-      if (id) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
-    }));
+    // control icons act straight away; a long press or right click still opens the details
+    root.querySelectorAll("[data-e]").forEach((el) => {
+      el.addEventListener("click", () => (el.dataset.act ? this._act(el.dataset.e, el) : this._more(c[el.dataset.e])));
+      if (el.dataset.act) el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); this._more(c[el.dataset.e]); });
+    });
+    this._busy = {};
     this._bootStage = null; // 0 closed, 1 half, 2 open
     this._built = true;
   }
@@ -163,6 +202,43 @@ class DeepalHeroCard extends HTMLElement {
     if (!this._config) return;
     if (!this._built) this._build();
     this._update();
+  }
+
+  _more(id) { if (id) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true })); }
+  _toast(message) { this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true })); }
+  _seatOn(key) { const v = parseFloat(this._s(key)); return Number.isFinite(v) ? v > 0 : this._s(key + "_state") === "on"; }
+  /* is this control on right now */
+  _isOn(key) {
+    if (key === "lock") return this._s("lock") === "unlocked";
+    if (key === "climate") { const st = this._s("climate"); return !!st && !["off", "unavailable", "unknown"].includes(st); }
+    if (key === "wheel_heat") return this._s("wheel_heat") === "on";
+    return this._seatOn(key);
+  }
+  /* send the command for a control icon and show it as working until the car confirms */
+  _act(key, el) {
+    const c = this._config, h = this._hass, id = c[key], st = id && h.states[id];
+    if (!st) return;
+    if (st.state === "unavailable") return this._toast("The car is not reachable right now");
+    const on = this._isOn(key); let call;
+    if (key === "lock") {
+      if (!on && c.confirm_unlock && !window.confirm("Unlock the car?")) return;
+      call = ["lock", on ? "lock" : "unlock", {}];
+    } else if (key === "climate") {
+      const mode = (st.attributes.hvac_modes || []).find((m) => m !== "off") || "heat_cool";
+      call = ["climate", "set_hvac_mode", { hvac_mode: on ? "off" : mode }];
+    } else if (key === "wheel_heat") call = [id.split(".")[0], on ? "turn_off" : "turn_on", {}];
+    else {
+      const max = Number.isFinite(+st.attributes.max) ? +st.attributes.max : 3;
+      call = ["number", "set_value", { value: on ? 0 : Math.max(1, Math.min(+c.seat_level || 2, max)) }];
+    }
+    const done = (failed) => {
+      const b = this._busy[key]; if (!b) return;
+      clearTimeout(b.timer); delete this._busy[key]; el.classList.remove("busy");
+      if (failed) { el.classList.add("err"); setTimeout(() => el.classList.remove("err"), 500); }
+    };
+    this._busy[key] = { was: on, done, timer: setTimeout(() => { done(true); this._toast("The car did not confirm the change"); }, 45000) };
+    el.classList.add("busy");
+    Promise.resolve(h.callService(call[0], call[1], call[2], { entity_id: id })).catch((e) => { done(true); this._toast((e && e.message) || "The car refused the command"); });
   }
 
   _s(key) { const id = this._config[key]; const st = id && this._hass.states[id]; return st ? st.state : undefined; }
@@ -202,7 +278,8 @@ class DeepalHeroCard extends HTMLElement {
     else img = p;
     root.querySelectorAll("img").forEach((el) => el.classList.toggle("on", el.dataset.img === img));
 
-    const fx = { lights, heat: climateOn, charge: charging };
+    // heat waves mean pre-warming: climate running while the car is locked. Unlocked, the car is simply awake with its climate on.
+    const fx = { lights, heat: climateOn && !unlocked, charge: charging };
     root.querySelectorAll(".fx").forEach((el) => el.classList.toggle("on", !!fx[el.dataset.fx]));
 
     const set = (key, text, hide) => {
@@ -211,10 +288,15 @@ class DeepalHeroCard extends HTMLElement {
       el.hidden = !!hide || text === null;
       if (text !== null && el.textContent !== text) el.textContent = text;
     };
-    const b = this._num("battery", 0); set("battery", b === null ? null : `${b}%`);
-    const r = this._num("range", 0); set("range", r === null ? null : `${r} ${this._unit("range", "mi")} range`);
-    const ti = this._num("inside_temp", 0); set("inside_temp", ti === null ? null : `Inside ${ti}°`);
-    const to = this._num("outside_temp", 0); set("outside_temp", to === null ? null : `Outside ${to}°`);
+    const stat = (key, text) => {
+      const el = root.querySelector(`.st[data-e="${key}"]`); if (!el) return;
+      el.hidden = text === null; const v = el.lastElementChild;
+      if (text !== null && v.textContent !== text) v.textContent = text;
+    };
+    const b = this._num("battery", 0); stat("battery", b === null ? null : `${b}%`);
+    const r = this._num("range", 0); stat("range", r === null ? null : `${r} ${this._unit("range", "mi")}`);
+    const ti = this._num("inside_temp", 0); stat("inside_temp", ti === null ? null : `${ti}${this._unit("inside_temp", "°C")}`);
+    const to = this._num("outside_temp", 0); stat("outside_temp", to === null ? null : `${to}${this._unit("outside_temp", "°C")}`);
     const tf = this._num("tyre_front", 1); set("tyre_front", tf === null ? null : `${tf} ${this._unit("tyre_front", "PSI")}`);
     const tr = this._num("tyre_rear", 1); set("tyre_rear", tr === null ? null : `${tr} ${this._unit("tyre_rear", "PSI")}`);
     const kw = this._num("power", 1); set("power", kw === null ? null : `${kw} kW`, !charging);
@@ -225,9 +307,14 @@ class DeepalHeroCard extends HTMLElement {
       el.classList.toggle("show", !!show); el.classList.toggle("hot", !!hot);
       if (mdi) el.firstElementChild.setAttribute("icon", mdi);
     };
-    icon("lock", true, unlocked, unlocked ? "mdi:lock-open-variant" : "mdi:lock");
-    icon("climate", climateOn, climateOn, "mdi:fan");
-    icon("wheel", wheel, wheel);
+    const has = (key) => { const id = this._config[key]; return !!(id && this._hass.states[id]); };
+    icon("lock", has("lock"), unlocked, unlocked ? "mdi:lock-open-variant" : "mdi:lock");
+    icon("climate", has("climate"), climateOn, "mdi:fan");
+    icon("wheel", has("wheel_heat"), wheel);
+    icon("seat_driver", has("seat_driver"), this._seatOn("seat_driver"));
+    icon("seat_passenger", has("seat_passenger"), this._seatOn("seat_passenger"));
+    // a control stops showing as working as soon as the car reports the new state
+    for (const [key, bz] of Object.entries(this._busy)) if (this._isOn(key) !== bz.was) bz.done(false);
     icon("defrost", defrost, defrost);
     icon("lights", lights, false);
     icon("boot", bootOpen, bootOpen);
