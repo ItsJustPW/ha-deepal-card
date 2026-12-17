@@ -40,6 +40,9 @@ const bearing = (a, b) => {
   const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
   return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
 };
+/* The car reports a compass heading while it moves and exactly 0 when it is stopped, so 0 means "not known". */
+const realHeading = (h) => (typeof h === "number" && Number.isFinite(h) && h > 0 && h <= 360 ? h : null);
+const mixHeading = (a, b, k) => (a == null ? b : b == null ? a : (a + (((b - a + 540) % 360) - 180) * k + 360) % 360); // the short way round
 const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 const miles = (m) => m / 1609.344;
 const fmtDur = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
@@ -291,7 +294,7 @@ class DeepalMapCard extends HTMLElement {
     const icon = L.divIcon({ className: "", iconSize: [34, 68], iconAnchor: [17, 34],
       html: `<div class="caricon" style="width:34px;height:68px"><div class="halo"></div><img class="car" src="${img}" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${IMG_CDN}${this._markerFile}'}"></div>` });
     this._marker = L.marker(pos ? pos.p : [54, -2], { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
-    this._cur = pos ? pos.p : null; this._lastT = pos ? pos.t : 0; this._heading = (pos && pos.heading) || 0;
+    this._cur = pos ? pos.p : null; this._lastT = pos ? pos.t : 0; this._heading = (pos && realHeading(pos.heading)) || 0;
     this._rotate(this._heading, true);
     this._trail = L.polyline([], { color: "#F4601E", weight: 4, opacity: 0.85, lineCap: "round" }).addTo(map);
     map.on("dragstart", () => this._setFollow(false));
@@ -344,8 +347,9 @@ class DeepalMapCard extends HTMLElement {
     const from = this._marker.getLatLng(), a = [from.lat, from.lng], d = dist(a, pos.p);
     const gap = Math.min(Math.max(pos.t - this._lastT, 1500), 60000); this._lastT = pos.t;
     if (d < 4) return;
-    this._heading = pos.heading > 0 ? pos.heading : bearing(a, pos.p); // the car reports its own heading while it moves
-    this._rotate(this._heading);
+    // face the way the car says it is pointing; without that, only trust a move big enough not to be GPS wander
+    const h = realHeading(pos.heading) ?? (d >= 25 ? bearing(a, pos.p) : null);
+    if (h != null) { this._heading = h; this._rotate(h); }
     this._glide(a, pos.p, d > 3000 ? 1200 : gap);
     this._trail.addLatLng(pos.p);
     this._cur = pos.p;
@@ -370,17 +374,20 @@ class DeepalMapCard extends HTMLElement {
         entity_ids: [this._config.entity], minimal_response: false, no_attributes: false, significant_changes_only: false });
     } catch (e) { if (this._$("list")) this._$("list").innerHTML = `<div class="empty">Trip history could not be loaded.</div>`; return; }
     const rows = (res && res[this._config.entity]) || [];
-    const pts = [], gate = new Gate(); let last = null;
+    const pts = [], gate = new Gate(); let last = null, lastH = null;
     for (const r of rows) {
       const a = r.a || r.attributes || {}; if (a.latitude == null || a.longitude == null) continue;
       const t = (r.lu != null ? r.lu * 1000 : Date.parse(r.last_updated));
-      for (const g of gate.push({ t, gt: gpsTime(a, t), p: [a.latitude, a.longitude] })) {
+      for (const g of gate.push({ t, gt: gpsTime(a, t), p: [a.latitude, a.longitude], h: realHeading(a.heading) })) {
+        if (g.h != null) lastH = g.h; // the last heading before it stopped is how the car is parked
         if (last && dist(last.p, g.p) < 25) { last.t2 = g.t; continue; } // still in the same spot
         last = g; pts.push(last);
       }
     }
     this._points = pts;
-    if (pts.length > 1 && !this._selected) { this._heading = bearing(pts[pts.length - 2].p, pts[pts.length - 1].p); this._rotate(this._heading, true); }
+    const now = this._pos(), live = now && realHeading(now.heading);
+    const parked = live ?? lastH ?? (pts.length > 1 ? bearing(pts[pts.length - 2].p, pts[pts.length - 1].p) : null);
+    if (parked != null) { this._heading = parked; if (!this._selected) this._rotate(parked, true); }
     // today's trail on the live view
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
     if (!this._selected) this._trail.setLatLngs(pts.filter((x) => x.t >= midnight.getTime()).map((x) => x.p));
@@ -474,7 +481,8 @@ class DeepalMapCard extends HTMLElement {
       mph = miles(s.at[i] - s.at[i - 1]) / (seg / 36e5); done = miles(d);
     } else {
       p = lerp(a.p, b.p, k);
-      if (dist(a.p, b.p) > 3) this._rotate(bearing(a.p, b.p), instant);
+      const h = mixHeading(a.h, b.h, k) ?? (dist(a.p, b.p) > 3 ? bearing(a.p, b.p) : null);
+      if (h != null) this._rotate(h, instant);
       mph = miles(dist(a.p, b.p)) / (seg / 36e5);
       done = miles(trip.cum[i - 1] + (trip.cum[i] - trip.cum[i - 1]) * k);
     }
