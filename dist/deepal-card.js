@@ -425,6 +425,16 @@ class Gate {
 /* Road snapping. Sends the trip's coordinates to a routing service and gets back a line that follows the roads. */
 const pathCum = (line) => { const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + dist(line[i - 1], line[i])); return cum; };
 const MATCH_MAX = 10, ROUTE_MAX = 50;
+/* how far a point is from the nearest part of a path of fixes, in metres */
+function offPath(q, pts) {
+  const cl = Math.cos(rad(q[0])); let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i].p, b = pts[i + 1].p, ax = (a[1] - q[1]) * cl, ay = a[0] - q[0], dx = (b[1] - q[1]) * cl - ax, dy = b[0] - q[0] - ay;
+    const l2 = dx * dx + dy * dy, u = l2 ? Math.min(Math.max(-(ax * dx + ay * dy) / l2, 0), 1) : 0, ex = ax + dx * u, ey = ay + dy * u;
+    best = Math.min(best, ex * ex + ey * ey);
+  }
+  return Math.sqrt(best) * rad(1) * R;
+}
 async function snapToRoads(pts, base) {
   // the public service matches at most 10 points to roads in one request; longer trips are routed through up to 50 of their fixes
   const n = pts.length, max = n <= MATCH_MAX ? MATCH_MAX : ROUTE_MAX; let use = pts;
@@ -445,8 +455,11 @@ async function snapToRoads(pts, base) {
       if (line.length < 2) continue;
       const cum = pathCum(line), len = cum[cum.length - 1];
       // protection: a snapped line that is far longer or shorter than the fixes, or starts or ends elsewhere, is not trusted
-      if (len < raw * 0.85 || len > raw * (svc === "match" ? 1.5 : 2) + 200) continue;
-      if (dist(line[0], use[0].p) > 200 || dist(line[line.length - 1], use[use.length - 1].p) > 200) continue;
+      if (len < raw * 0.85 || len > raw * (svc === "match" ? 1.5 : 2) + Math.min(200, raw * 0.3)) continue;
+      const near = Math.max(80, spacing * 0.75);
+      if (dist(line[0], use[0].p) > near || dist(line[line.length - 1], use[use.length - 1].p) > near) continue;
+      // and it must stay beside the fixes all the way: no loops round the block the car never drove
+      if (line.some((q) => offPath(q, use) > Math.max(150, spacing * 0.75))) continue;
       return { line, cum, len };
     } catch (e) { /* try the next method, then fall back to straight lines */ }
   }
