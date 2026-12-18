@@ -1,5 +1,5 @@
 /* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). Free for non-commercial use under the PolyForm Noncommercial 1.0.0 licence: keep this credit, do not sell it. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.5.1";
+const VERSION = "0.5.2";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
 const INTERIORS = { orange: "Orange", black: "Black", white: "White" };

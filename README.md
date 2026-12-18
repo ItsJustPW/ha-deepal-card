@@ -89,7 +89,7 @@ Without `tile_url_dark`, the Dark map is a darkened version of the street map.
 
 ### Road snapping and privacy
 
-When you open a trip, the card sends that trip's coordinates to the public [OSRM](https://project-osrm.org) routing server, which returns the line along the roads. Nothing is sent until you open a trip, and nothing else about you or your car is included. If you would rather not share that, set `snap_to_roads: false` and trips are drawn as straight lines between fixes. You can also point `routing_url` at your own OSRM server.
+To draw lines along the roads, the card sends coordinates to the public [OSRM](https://project-osrm.org) routing server: a trip's coordinates when you open it, and the last few positions of the live trail while the car is moving and the map is open. Nothing else about you or your car is included. If you would rather not share that, set `snap_to_roads: false` and trips are drawn as straight lines between fixes. You can also point `routing_url` at your own OSRM server.
 
 ### Smoother live tracking
 

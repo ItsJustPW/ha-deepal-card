@@ -1,5 +1,5 @@
 /* Deepal S07 Card for Home Assistant. Copyright (c) 2026 Paul Whittle (github.com/ItsJustPW). Free for non-commercial use under the PolyForm Noncommercial 1.0.0 licence: keep this credit, do not sell it. No personal data lives in this file: entities are set in the dashboard config. */
-const VERSION = "0.5.1";
+const VERSION = "0.5.2";
 const CDN = "https://cdn.jsdelivr.net/gh/ItsJustPW/ha-deepal-card@main/dist/";
 const EXTERIORS = { sunset_orange: "Sunset Orange", comet_white: "Comet White", eclipse_black: "Eclipse Black", lunar_grey: "Lunar Grey", nebula_green: "Nebula Green" };
 const INTERIORS = { orange: "Orange", black: "Black", white: "White" };
@@ -388,13 +388,33 @@ const gpsTime = (a, fallback) => { // the car's own fix time, used to judge spee
 };
 /* Drops any fix the car could not have reached from the last trusted one, then waits for the next.
    If rejected fixes keep agreeing with each other for two minutes they are taken as the truth. */
+/* The car's cloud service sometimes reports a fix with the longitude exactly two thirds of a degree east of the truth
+   (seen on about half of the fixes when it is asked for fresh data every few seconds). Such a fix is otherwise good,
+   so it is put back where it belongs instead of being thrown away. */
+const LON_SLIP = 2 / 3;
+const unslip = (f) => ({ ...f, p: [f.p[0], f.p[1] - LON_SLIP] });
 class Gate {
-  constructor() { this.good = null; this.pend = []; }
+  constructor() { this.good = null; this.pend = []; this.unsure = []; }
   ok(a, b) { return dist(a.p, b.p) / Math.max(Math.abs(b.gt - a.gt) / 1000, 1) <= MAX_SPEED; }
+  take(f) { this.good = f; this.pend = []; if (this.unsure && this.unsure.push(f) > 400) this.unsure = null; return [f]; }
   push(f) { // returns the fixes to accept now: usually one, none when the fix is rejected
     const valid = Number.isFinite(f.p[0]) && Number.isFinite(f.p[1]) && Math.abs(f.p[0]) <= 90 && Math.abs(f.p[1]) <= 180 && !(f.p[0] === 0 && f.p[1] === 0);
     if (!valid) return [];
-    if (!this.good || this.ok(this.good, f)) { this.good = f; this.pend = []; return [f]; }
+    if (!this.good) return this.take(f);
+    if (Math.abs(f.gt - this.good.gt) > 120000) {
+      // after a silence a slip cannot be told from a real move, so the fix is taken as it comes and what follows is watched
+      if (this.ok(this.good, f)) { this.unsure = []; return this.take(f); }
+    } else {
+      if (this.ok(this.good, f)) return this.take(f);
+      const fixed = unslip(f);
+      // a slipped fix (the jump is impossible, the corrected position is not): use the corrected position
+      if (this.ok(this.good, fixed)) { this.unsure = null; return this.take(fixed); }
+      // this fix only makes sense if everything trusted since the last silence was slipped: move those back and carry on from here
+      if (this.unsure && this.ok(unslip(this.good), f)) {
+        for (const u of this.unsure) u.p = [u.p[0], u.p[1] - LON_SLIP];
+        this.unsure = null; this.rebased = true; return this.take(f);
+      }
+    }
     if (this.pend.length && !this.ok(this.pend[this.pend.length - 1], f)) this.pend = [];
     this.pend.push(f);
     if (this.pend.length >= 3 && f.gt - this.pend[0].gt >= 120000) { const out = this.pend; this.pend = []; this.good = f; return out; }
@@ -404,15 +424,17 @@ class Gate {
 
 /* Road snapping. Sends the trip's coordinates to a routing service and gets back a line that follows the roads. */
 const pathCum = (line) => { const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + dist(line[i - 1], line[i])); return cum; };
+const MATCH_MAX = 10, ROUTE_MAX = 50;
 async function snapToRoads(pts, base) {
-  const n = pts.length, max = 100; let use = pts; // the public service takes 100 points a request
+  // the public service matches at most 10 points to roads in one request; longer trips are routed through up to 50 of their fixes
+  const n = pts.length, max = n <= MATCH_MAX ? MATCH_MAX : ROUTE_MAX; let use = pts;
   if (n > max) { use = []; for (let i = 0; i < max; i++) use.push(pts[Math.round(i * (n - 1) / (max - 1))]); }
   let raw = 0; for (let i = 1; i < use.length; i++) raw += dist(use[i - 1].p, use[i].p);
   const spacing = raw / (use.length - 1);
   const coords = use.map((x) => `${x.p[1].toFixed(6)},${x.p[0].toFixed(6)}`).join(";");
   let ts = 0; const stamps = use.map((x) => (ts = Math.max(ts + 1, Math.round(x.t / 1000)))).join(";");
   // close fixes are matched to the roads they sit on; sparse ones are joined by the driving route between them
-  for (const svc of spacing <= 250 ? ["match", "route"] : ["route"]) {
+  for (const svc of spacing <= 250 && use.length <= MATCH_MAX ? ["match", "route"] : ["route"]) {
     try {
       let url = `${base}/${svc}/v1/driving/${coords}?overview=full&geometries=geojson`;
       if (svc === "match") url += `&tidy=true&gaps=ignore&radiuses=${use.map(() => 35).join(";")}&timestamps=${stamps}`;
@@ -612,7 +634,7 @@ class DeepalMapCard extends HTMLElement {
     this._L = L;
     this._gate = new Gate();
     let pos = this._pos(); if (pos && !this._gate.push(pos).length) pos = null;
-    if (pos) this._lastKey = `${pos.gt}|${pos.p[0]}|${pos.p[1]}`;
+    if (pos) { this._lastKey = `${pos.gt}|${pos.p[0]}|${pos.p[1]}`; this._fix = pos.p; }
     const map = this._map = L.map(this._$("map"), { zoomControl: false, attributionControl: true, zoomSnap: 0.25 })
       .setView(pos ? pos.p : [54, -2], pos ? 16 : 6);
     this._setLayer(this._layer);
@@ -662,8 +684,13 @@ class DeepalMapCard extends HTMLElement {
     if (!this._ready) return;
     const pos = this._pos(); if (!pos) { if (!this._cur) this._$("status").textContent = "No location yet"; return; }
     const key = `${pos.gt}|${pos.p[0]}|${pos.p[1]}`; // judge each distinct fix once
-    if (key !== this._lastKey) { this._lastKey = key; this._trusted = this._gate.push(pos).length > 0; }
+    if (key !== this._lastKey) {
+      this._lastKey = key; const got = this._gate.push(pos);
+      this._trusted = got.length > 0; if (got.length) this._fix = got[got.length - 1].p;
+      if (this._gate.rebased) { this._gate.rebased = false; this._cur = null; this._tail = []; } // the starting position was a slipped one: start again from the true one
+    }
     if (this._trusted === false) { this._lastT = pos.t; return; } // not a believable position: keep the last good one and wait for the next
+    if (this._fix) pos.p = this._fix;
     const st = this._$("status"); const zone = pos.state === "not_home" ? "Away" : pos.state.replace(/_/g, " ");
     const html = `${zone.charAt(0).toUpperCase() + zone.slice(1)}<small>Updated ${fmtTime(pos.t)}</small>`;
     if (!this._selected && st.dataset.h !== html) { st.dataset.h = html; st.innerHTML = html; }
@@ -677,9 +704,24 @@ class DeepalMapCard extends HTMLElement {
     const h = realHeading(pos.heading) ?? (d >= 25 ? bearing(a, pos.p) : null);
     if (h != null) { this._heading = h; this._rotate(h); }
     this._glide(a, pos.p, d > 3000 ? 1200 : gap);
-    this._trail.addLatLng(pos.p);
+    this._liveAdd(a, pos.p, pos.t);
     this._cur = pos.p;
   }
+  /* Today's trail. The newest stretch is drawn straight between fixes, then swapped for the line along the roads once the routing service answers. */
+  _liveAdd(from, p, t) {
+    if (!this._tail || !this._tail.length) this._tail = [{ p: from, t: t - 1000 }];
+    this._tail.push({ p, t }); this._drawTrail();
+    const c = this._config;
+    if (!c.snap_to_roads || !c.routing_url || this._snapBusy || this._tail.length < 5 || t - (this._snapAt || 0) < 15000) return;
+    this._snapBusy = true; this._snapAt = t;
+    const part = this._tail.slice(0, MATCH_MAX);
+    snapToRoads(part, c.routing_url).catch(() => null).then((s) => {
+      this._done = (this._done || []).concat(s ? s.line : part.map((x) => x.p));
+      this._tail = this._tail.slice(part.length - 1); // its last fix starts the next stretch
+      this._snapBusy = false; this._drawTrail();
+    });
+  }
+  _drawTrail() { this._trail.setLatLngs((this._base || []).concat(this._done || [], (this._tail || []).map((x) => x.p))); }
   _glide(a, b, ms) {
     cancelAnimationFrame(this._raf); const t0 = performance.now();
     const step = (now) => {
@@ -716,7 +758,8 @@ class DeepalMapCard extends HTMLElement {
     if (parked != null) { this._heading = parked; if (!this._selected) this._rotate(parked, true); }
     // today's trail on the live view
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-    if (!this._selected) this._trail.setLatLngs(pts.filter((x) => x.t >= midnight.getTime()).map((x) => x.p));
+    this._base = pts.filter((x) => x.t >= midnight.getTime()).map((x) => x.p); this._done = []; this._tail = [];
+    if (!this._selected) this._drawTrail();
     if (this._config.mode === "trips") { this._trips = findTrips(pts); this._oldest = pts.length ? pts[0].t : Date.now(); this._renderList(); }
   }
 

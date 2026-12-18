@@ -28,6 +28,11 @@ const q=new URLSearchParams(location.search);
 const c=document.getElementById("c");c.setConfig({mode:q.get("mode")||"trips",image_path:"dist/",exterior_color:q.get("ext")||"sunset_orange",interior_color:q.get("int")||"orange"});
 const push=()=>{c.hass={states:{"device_tracker.outside_deepal_location":{state:"not_home",last_updated:new Date().toISOString(),attributes:{latitude:cur[0],longitude:cur[1],gps_time:iso(Date.now())}},"zone.home":{state:"0",attributes:{latitude:route[0][0],longitude:route[0][1],radius:120,friendly_name:"Home"}}},callWS:async()=>({"device_tracker.outside_deepal_location":hist})}};
 push();
+if(q.get("real")&&q.get("move")){ // drive the real-road route from the start, with a slipped fix between every good one, as the car's cloud does
+  const fine=[];for(let i=1;i<route.length;i++)for(let k=0;k<4;k++)fine.push([route[i-1][0]+(route[i][0]-route[i-1][0])*k/4,route[i-1][1]+(route[i][1]-route[i-1][1])*k/4]);
+  hist.length=0;add(now-36e5,fine[0]);cur=fine[0];step=0;
+  setInterval(()=>{step=Math.min(step+1,fine.length-1);cur=step%2?[fine[step][0],fine[step][1]+2/3]:fine[step];push()},2500);
+}else
 if(q.get("move"))setInterval(()=>{step=Math.min(step+1,40);cur=route[step];push()},4000);
 if(q.get("move")==="bad")setInterval(()=>{const keep=cur;cur=[cur[0],cur[1]+0.6667];push();cur=keep},4000); // a wrong fix after every good one
 window.bad=()=>{const keep=cur;cur=[cur[0],cur[1]+0.6667];push();cur=keep};window.where=()=>{const m=c._marker.getLatLng();return [m.lat,m.lng]};
